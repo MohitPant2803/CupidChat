@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/cupid_api_client.dart';
 import '../../core/auth/auth_controller.dart';
-import '../chat/conversation_shell_screen.dart';
+import '../chat/conversation_screen.dart';
 import 'widgets/recovery_code_card.dart';
 
 class JoinSpaceScreen extends StatefulWidget {
@@ -119,7 +119,7 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
                   onConfirmed: () {
                     Navigator.of(context).pushAndRemoveUntil(
                       MaterialPageRoute(
-                        builder: (_) => ConversationShellScreen(auth: widget.auth),
+                        builder: (_) => ConversationScreen(auth: widget.auth),
                       ),
                       (_) => false,
                     );

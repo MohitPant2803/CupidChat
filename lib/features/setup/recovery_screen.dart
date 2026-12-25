@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/cupid_api_client.dart';
 import '../../core/auth/auth_controller.dart';
-import '../chat/conversation_shell_screen.dart';
+import '../chat/conversation_screen.dart';
 
 class RecoveryScreen extends StatefulWidget {
   const RecoveryScreen({super.key, required this.auth});
@@ -62,7 +62,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => ConversationShellScreen(auth: widget.auth)),
+        MaterialPageRoute(builder: (_) => ConversationScreen(auth: widget.auth)),
         (_) => false,
       );
     } on CupidApiException catch (e) {

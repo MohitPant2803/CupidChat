@@ -6,7 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../config/app_config.dart';
 import '../../core/auth/auth_controller.dart';
-import '../chat/conversation_shell_screen.dart';
+import '../chat/conversation_screen.dart';
 
 class WaitingForPartnerScreen extends StatefulWidget {
   const WaitingForPartnerScreen({
@@ -75,7 +75,7 @@ class _WaitingForPartnerScreenState extends State<WaitingForPartnerScreen> {
         await widget.auth.markPartnerJoined();
         if (!mounted) return;
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => ConversationShellScreen(auth: widget.auth)),
+          MaterialPageRoute(builder: (_) => ConversationScreen(auth: widget.auth)),
           (_) => false,
         );
       } else if (mounted) {

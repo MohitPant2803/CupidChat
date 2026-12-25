@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../addons/addon_loader.dart';
 import '../config/app_config.dart';
 import '../core/auth/auth_controller.dart';
-import '../features/chat/conversation_shell_screen.dart';
+import '../features/chat/conversation_screen.dart';
 import '../features/setup/lost_identity_screen.dart';
 import '../features/setup/waiting_for_partner_screen.dart';
 import '../features/setup/welcome_screen.dart';
@@ -52,7 +52,7 @@ class CupidApp extends StatelessWidget {
                 expiresAt: session?.pendingInvitationExpiresAt ?? DateTime.now().toUtc(),
               );
             case AppBootState.paired:
-              return ConversationShellScreen(auth: auth);
+              return ConversationScreen(auth: auth);
             case AppBootState.unpaired:
               return WelcomeScreen(auth: auth);
           }
