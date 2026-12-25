@@ -1,0 +1,68 @@
+# ============================================================
+# CupidChat — .gitignore
+# Protects secrets, signing keys, and personal private add-ons
+# so the public repository stays clean and fork-friendly.
+# ============================================================
+
+# --- Private / Personal Add-ons ("Insider Joke" Features) ---
+lib/private_addons/
+assets/private_addons/
+supabase/private_addons/
+test/private_addons/
+
+# --- Secrets & Local Configuration ---
+.env
+.env.*
+!.env.example
+supabase/.env
+supabase/.env.*
+!supabase/.env.example
+supabase/signing_key*.json
+config/app_secrets.json
+android/app/google-services.json
+android/key.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# --- Flutter / Dart ---
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+coverage/
+*.iml
+*.ipr
+*.iws
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+doc/api/
+
+# --- Android ---
+android/.gradle/
+android/local.properties
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/captures/
+android/gradlew
+android/gradlew.bat
+**/generated/
+
+# --- Supabase ---
+supabase/.temp/
+supabase/.branches/
+
+# --- IDE & OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log

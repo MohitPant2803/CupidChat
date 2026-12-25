@@ -1,0 +1,56 @@
+# CupidChat Supabase local configuration
+project_id = "cupidchat-local"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 100
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+# Pairing, recovery, and challenge-response endpoints authenticate via
+# rate-limits + cryptographic invite/recovery verifiers + ECDSA P-256 signatures
+# rather than legacy Supabase Auth gateway JWTs.
+[functions.create-space]
+verify_jwt = false
+
+[functions.pair-with-invite]
+verify_jwt = false
+
+[functions.auth-challenge]
+verify_jwt = false
+
+[functions.auth-session]
+verify_jwt = false
+
+[functions.recover-device]
+verify_jwt = false
+
+[functions.regenerate-recovery]
+verify_jwt = false
+
+[functions.joint-recovery-invite]
+verify_jwt = false
+
+[functions.disconnect-device]
+verify_jwt = false
+
+[functions.save-key-bundle]
+verify_jwt = false
