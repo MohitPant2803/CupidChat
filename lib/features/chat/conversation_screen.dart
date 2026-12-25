@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -8,9 +10,14 @@ import '../../config/app_config.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/chat/chat_repository.dart';
 import '../../core/models/chat_message.dart';
+import '../../core/stickers/sticker_store.dart';
 import '../settings/device_management_screen.dart';
 import '../settings/safety_verification_screen.dart';
 import 'media_viewer_screen.dart';
+import 'widgets/sticker_bubble.dart';
+import 'widgets/sticker_picker_sheet.dart';
+import 'widgets/voice_note_bubble.dart';
+import 'widgets/voice_record_button.dart';
 
 /// Main two-person E2EE conversation screen (Phase 4: replies, reactions,
 /// edit/delete, presence, last-seen, typing & recording indicators).
@@ -36,6 +43,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final ImagePicker _picker = ImagePicker();
+  final StickerStore _stickerStore = StickerStore();
 
   ChatMessage? _replyTarget;
   ChatMessage? _editingTarget;
@@ -94,6 +102,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
   }
 
   void _onComposerChanged(String value) {
+    setState(() {});
     _typingIdleTimer?.cancel();
     if (value.trim().isEmpty) {
       _repo.broadcastActivity('idle');
@@ -434,6 +443,14 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                                       !msg.isDeleted
                                   ? () => _openMediaViewer(msg)
                                   : null,
+                              mediaFileLoader: (msg.type == MessageType.voiceNote ||
+                                          msg.type == MessageType.sticker) &&
+                                      (msg.body['mediaId'] != null ||
+                                          msg.body['uploading'] == true) &&
+                                      !msg.isMediaExpired &&
+                                      !msg.isDeleted
+                                  ? () => _repo.loadDecryptedMedia(msg)
+                                  : null,
                               onReplyPreviewTap: msg.replyTo != null
                                   ? () => _jumpToMessage(msg.replyTo!)
                                   : null,
@@ -508,6 +525,11 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                     icon: const Icon(Icons.attach_file_rounded),
                     onPressed: _showAttachmentSheet,
                   ),
+                  IconButton(
+                    tooltip: 'Stickers',
+                    icon: const Icon(Icons.sticky_note_2_outlined),
+                    onPressed: _openStickerPicker,
+                  ),
                   if (composerActions.isNotEmpty)
                     IconButton(
                       tooltip: 'Add-ons',
@@ -533,11 +555,25 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                     ),
                   ),
                   const SizedBox(width: 6),
-                  IconButton.filled(
-                    tooltip: _editingTarget != null ? 'Save edit' : 'Send',
-                    icon: Icon(_editingTarget != null ? Icons.check_rounded : Icons.send_rounded),
-                    onPressed: _submitComposer,
-                  ),
+                  if (_composer.text.trim().isNotEmpty || _editingTarget != null)
+                    IconButton.filled(
+                      tooltip: _editingTarget != null ? 'Save edit' : 'Send',
+                      icon: Icon(_editingTarget != null ? Icons.check_rounded : Icons.send_rounded),
+                      onPressed: _submitComposer,
+                    )
+                  else
+                    VoiceRecordButton(
+                      onRecordingStateChanged: (isRec) {
+                        _repo.broadcastActivity(isRec ? 'recording_voice' : 'idle');
+                      },
+                      onRecordingComplete: _sendVoiceNote,
+                      onError: (msg) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(msg)),
+                        );
+                      },
+                    ),
                 ],
               ),
             ),
@@ -630,6 +666,40 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
     );
   }
 
+  Future<void> _openStickerPicker() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StickerPickerSheet(
+        store: _stickerStore,
+        onSelectSticker: (sticker, bytes) async {
+          final replyTo = _replyTarget?.id;
+          setState(() => _replyTarget = null);
+          await _repo.sendMediaMessage(
+            type: MessageType.sticker,
+            plainBytes: Uint8List.fromList(bytes),
+            extension: sticker.extension,
+            replyTo: replyTo,
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _sendVoiceNote(RecordedVoiceNote note) async {
+    final replyTo = _replyTarget?.id;
+    setState(() => _replyTarget = null);
+    await _repo.sendMediaMessage(
+      type: MessageType.voiceNote,
+      plainBytes: note.bytes,
+      extension: note.extension,
+      replyTo: replyTo,
+      extraMetadata: {
+        'durationMs': note.durationMs,
+        'waveform': note.waveform,
+      },
+    );
+  }
+
   void _showComposerAddons(BuildContext context, List<CupidAddonAction> actions) {
     showModalBottomSheet<void>(
       context: context,
@@ -664,6 +734,7 @@ class _MessageBubble extends StatelessWidget {
     this.replyOriginal,
     this.onLongPress,
     this.onMediaTap,
+    this.mediaFileLoader,
     this.onReplyPreviewTap,
     this.onReactionTap,
     this.onRetry,
@@ -677,6 +748,7 @@ class _MessageBubble extends StatelessWidget {
   final bool highlighted;
   final VoidCallback? onLongPress;
   final VoidCallback? onMediaTap;
+  final Future<File> Function()? mediaFileLoader;
   final VoidCallback? onReplyPreviewTap;
   final void Function(String emoji)? onReactionTap;
   final VoidCallback? onRetry;
@@ -747,7 +819,29 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if ((message.type == MessageType.photo ||
+                    if (message.type == MessageType.voiceNote &&
+                        !message.isDeleted &&
+                        !message.isMediaExpired &&
+                        mediaFileLoader != null)
+                      VoiceNoteBubble(
+                        fileLoader: mediaFileLoader!,
+                        durationMs: (message.body['durationMs'] as num?)?.toInt() ?? 0,
+                        waveform: ((message.body['waveform'] as List<dynamic>?) ?? const [])
+                            .map((e) => (e as num).toDouble())
+                            .toList(growable: false),
+                        foregroundColor: fgColor,
+                        accentColor: scheme.primary,
+                        isUploading: message.body['uploading'] == true,
+                      )
+                    else if (message.type == MessageType.sticker &&
+                        !message.isDeleted &&
+                        !message.isMediaExpired &&
+                        mediaFileLoader != null)
+                      StickerBubble(
+                        fileLoader: mediaFileLoader!,
+                        isUploading: message.body['uploading'] == true,
+                      )
+                    else if ((message.type == MessageType.photo ||
                             message.type == MessageType.video) &&
                         !message.isDeleted) ...[
                       Container(
