@@ -38,15 +38,37 @@ class ChatRepository extends ChangeNotifier {
   bool _isLoading = false;
   String? _lastError;
   PeerDeviceInfo? _peer;
+  PeerActivity _peerActivity = PeerActivity.offline;
+  bool _peerOnline = false;
+  Timer? _activityResetTimer;
+  Timer? _heartbeatTimer;
+  DateTime? _lastTypingBroadcast;
   String? _localE2eePubB64;
   List<ChatMessage> _messages = const [];
+  Map<String, List<MessageReaction>> _reactionsByMessageId = const {};
 
   bool get isConnected => _isConnected;
   bool get isLoading => _isLoading;
   String? get lastError => _lastError;
   PeerDeviceInfo? get peer => _peer;
+  PeerActivity get peerActivity => _peerActivity;
+  bool get peerOnline => _peerOnline;
   String? get localE2eePubB64 => _localE2eePubB64;
   List<ChatMessage> get messages => _messages;
+  Map<String, List<MessageReaction>> get reactionsByMessageId => _reactionsByMessageId;
+
+  List<MessageReaction> reactionsFor(String? serverMessageId) {
+    if (serverMessageId == null) return const [];
+    return _reactionsByMessageId[serverMessageId] ?? const [];
+  }
+
+  ChatMessage? findByServerId(String? serverMessageId) {
+    if (serverMessageId == null) return null;
+    for (final m in _messages) {
+      if (m.id == serverMessageId) return m;
+    }
+    return null;
+  }
 
   Future<void> setConversationVisible(bool visible) async {
     _conversationVisible = visible;
@@ -77,6 +99,7 @@ class ChatRepository extends ChangeNotifier {
     // Load local cache immediately so offline opens remain responsive.
     _localE2eePubB64 = await _e2ee.getPublicKeyBase64();
     _messages = await _cache.getMessages(session.privateSpaceId);
+    _reactionsByMessageId = await _cache.getReactions(session.privateSpaceId);
     _notify();
 
     if (!AppConfig.isBackendConfigured) {
@@ -92,6 +115,7 @@ class ChatRepository extends ChangeNotifier {
       await _loadPeer(client, session.privateSpaceId, session.deviceId);
       await _syncMessagesAndReceipts(client, session.privateSpaceId, session.deviceId);
       await _subscribeRealtime(client, session.privateSpaceId, session.deviceId);
+      _startHeartbeat();
       _isConnected = true;
     } catch (_) {
       _isConnected = false;
@@ -290,7 +314,18 @@ class ChatRepository extends ChangeNotifier {
     if (latest != null) {
       await _cache.setLastSyncedAt(spaceId, latest);
     }
+
+    // Sync emoji reactions for the space.
+    final reactionRows = await client
+        .from('message_reactions')
+        .select('message_id, private_space_id, device_id, emoji, created_at')
+        .eq('private_space_id', spaceId);
+    for (final raw in reactionRows) {
+      await _cache.upsertReaction(MessageReaction.fromRow(Map<String, dynamic>.from(raw)));
+    }
+
     _messages = await _cache.getMessages(spaceId);
+    _reactionsByMessageId = await _cache.getReactions(spaceId);
     _notify();
   }
 
@@ -300,7 +335,10 @@ class ChatRepository extends ChangeNotifier {
     String myDeviceId,
   ) async {
     await _channel?.unsubscribe();
-    final channel = client.channel('cupidchat:$spaceId');
+    final channel = client.channel(
+      'cupidchat:$spaceId',
+      opts: const RealtimeChannelConfig(self: false),
+    );
 
     channel
         .onPostgresChanges(
@@ -360,7 +398,85 @@ class ChatRepository extends ChangeNotifier {
             _notify();
           },
         )
-        .subscribe();
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'message_reactions',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'private_space_id',
+            value: spaceId,
+          ),
+          callback: (payload) async {
+            if (payload.eventType == PostgresChangeEvent.delete) {
+              final oldRec = payload.oldRecord;
+              final msgId = oldRec['message_id'] as String?;
+              final devId = oldRec['device_id'] as String?;
+              if (msgId != null && devId != null) {
+                await _cache.removeReaction(messageId: msgId, deviceId: devId);
+              }
+            } else {
+              final rec = payload.newRecord;
+              if (rec.isNotEmpty) {
+                await _cache.upsertReaction(
+                  MessageReaction.fromRow(Map<String, dynamic>.from(rec)),
+                );
+              }
+            }
+            _reactionsByMessageId = await _cache.getReactions(spaceId);
+            _notify();
+          },
+        )
+        .onPresenceSync((_) {
+          final state = channel.presenceState();
+          var peerHere = false;
+          for (final single in state) {
+            for (final presence in single.presences) {
+              if (presence.payload['device_id'] != myDeviceId) {
+                peerHere = true;
+              }
+            }
+          }
+          _peerOnline = peerHere;
+          if (_peerActivity == PeerActivity.offline && peerHere) {
+            _peerActivity = PeerActivity.online;
+          } else if (!peerHere) {
+            _peerActivity = PeerActivity.offline;
+          }
+          _notify();
+        })
+        .onBroadcast(
+          event: 'activity',
+          callback: (payload) {
+            if (payload['device_id'] == myDeviceId) return;
+            final state = payload['state'] as String?;
+            _activityResetTimer?.cancel();
+            if (state == 'typing') {
+              _peerActivity = PeerActivity.typing;
+              _activityResetTimer = Timer(const Duration(seconds: 5), () {
+                _peerActivity = _peerOnline ? PeerActivity.online : PeerActivity.offline;
+                _notify();
+              });
+            } else if (state == 'recording_voice') {
+              _peerActivity = PeerActivity.recordingVoice;
+              _activityResetTimer = Timer(const Duration(seconds: 10), () {
+                _peerActivity = _peerOnline ? PeerActivity.online : PeerActivity.offline;
+                _notify();
+              });
+            } else {
+              _peerActivity = _peerOnline ? PeerActivity.online : PeerActivity.offline;
+            }
+            _notify();
+          },
+        )
+        .subscribe((status, _) async {
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            await channel.track({
+              'device_id': myDeviceId,
+              'online_at': DateTime.now().toUtc().toIso8601String(),
+            });
+          }
+        });
 
     _channel = channel;
   }
@@ -525,6 +641,174 @@ class ChatRepository extends ChangeNotifier {
     _notify();
   }
 
+  /// Toggle/change/remove this participant's single active reaction on a message.
+  Future<void> toggleReaction(String serverMessageId, String emoji) async {
+    final session = _auth.session;
+    if (session == null) return;
+    final currentList = reactionsFor(serverMessageId);
+    MessageReaction? mine;
+    for (final r in currentList) {
+      if (r.deviceId == session.deviceId) {
+        mine = r;
+        break;
+      }
+    }
+
+    final shouldRemove = mine != null && mine.emoji == emoji;
+    if (shouldRemove) {
+      await _cache.removeReaction(messageId: serverMessageId, deviceId: session.deviceId);
+    } else {
+      await _cache.upsertReaction(
+        MessageReaction(
+          messageId: serverMessageId,
+          privateSpaceId: session.privateSpaceId,
+          deviceId: session.deviceId,
+          emoji: emoji,
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+    }
+    _reactionsByMessageId = await _cache.getReactions(session.privateSpaceId);
+    _notify();
+
+    try {
+      final client = await _authedClient();
+      if (shouldRemove) {
+        await client
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', serverMessageId)
+            .eq('device_id', session.deviceId);
+      } else {
+        await client.from('message_reactions').upsert(
+          {
+            'message_id': serverMessageId,
+            'private_space_id': session.privateSpaceId,
+            'device_id': session.deviceId,
+            'emoji': emoji,
+          },
+          onConflict: 'message_id,device_id',
+        );
+      }
+    } catch (_) {
+      // Revert will happen cleanly on next sync if offline.
+    }
+  }
+
+  /// Edit an existing own text message (re-encrypted with fresh salt/nonce).
+  Future<void> editMessage(ChatMessage msg, String newText) async {
+    final trimmed = newText.trim();
+    final session = _auth.session;
+    if (trimmed.isEmpty || session == null || msg.id == null) return;
+    if (msg.senderDeviceId != session.deviceId || msg.isDeleted) return;
+
+    final client = await _authedClient();
+    final peer = _peer;
+    final keyPair = await _e2ee.loadKeyPair();
+    final myPub = _localE2eePubB64 ?? await _e2ee.getPublicKeyBase64();
+    if (peer == null || keyPair == null || myPub == null) {
+      throw StateError('Cannot edit message while encryption keys are unavailable.');
+    }
+
+    final updatedBody = {...msg.body, 'text': trimmed};
+    final envelope = await _cipher.encryptMessage(
+      localKeyPair: keyPair,
+      localPubB64: myPub,
+      peerPubB64: peer.e2eePublicKey,
+      privateSpaceId: session.privateSpaceId,
+      clientMsgId: msg.clientMsgId,
+      messageType: msg.type.wireValue,
+      body: updatedBody,
+    );
+    final now = DateTime.now().toUtc();
+    await client
+        .from('messages')
+        .update({
+          'encrypted_payload': envelope.toJson(),
+          'edited_at': now.toIso8601String(),
+        })
+        .eq('id', msg.id!);
+
+    await _cache.upsertMessage(msg.copyWith(body: updatedBody, editedAt: now));
+    _messages = await _cache.getMessages(session.privateSpaceId);
+    _notify();
+  }
+
+  /// Soft-delete an own message and scrub its ciphertext with an encrypted tombstone.
+  Future<void> deleteMessage(ChatMessage msg) async {
+    final session = _auth.session;
+    if (session == null || msg.id == null || msg.senderDeviceId != session.deviceId) return;
+
+    final client = await _authedClient();
+    final peer = _peer;
+    final keyPair = await _e2ee.loadKeyPair();
+    final myPub = _localE2eePubB64 ?? await _e2ee.getPublicKeyBase64();
+    if (peer == null || keyPair == null || myPub == null) {
+      throw StateError('Cannot delete message right now.');
+    }
+
+    final tombstone = await _cipher.encryptMessage(
+      localKeyPair: keyPair,
+      localPubB64: myPub,
+      peerPubB64: peer.e2eePublicKey,
+      privateSpaceId: session.privateSpaceId,
+      clientMsgId: msg.clientMsgId,
+      messageType: msg.type.wireValue,
+      body: const {'deleted': true},
+    );
+    final now = DateTime.now().toUtc();
+    await client
+        .from('messages')
+        .update({
+          'encrypted_payload': tombstone.toJson(),
+          'deleted_at': now.toIso8601String(),
+        })
+        .eq('id', msg.id!);
+
+    await _cache.upsertMessage(msg.copyWith(body: const {'text': ''}, deletedAt: now));
+    _messages = await _cache.getMessages(session.privateSpaceId);
+    _notify();
+  }
+
+  /// Broadcast ephemeral typing indicator (never stored in DB).
+  Future<void> broadcastActivity(String state) async {
+    final session = _auth.session;
+    final channel = _channel;
+    if (session == null || channel == null) return;
+    if (state == 'typing') {
+      final now = DateTime.now();
+      if (_lastTypingBroadcast != null &&
+          now.difference(_lastTypingBroadcast!) < const Duration(seconds: 2)) {
+        return;
+      }
+      _lastTypingBroadcast = now;
+    }
+    try {
+      await channel.sendBroadcastMessage(
+        event: 'activity',
+        payload: {'device_id': session.deviceId, 'state': state},
+      );
+    } catch (_) {
+      // Ephemeral indicator; safe to ignore transient drops.
+    }
+  }
+
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _touchLastSeen();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 60), (_) => _touchLastSeen());
+  }
+
+  Future<void> _touchLastSeen() async {
+    final client = _client;
+    if (client == null) return;
+    try {
+      await client.rpc('touch_last_seen');
+    } catch (_) {
+      // Safe to ignore when offline.
+    }
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -532,6 +816,8 @@ class ChatRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _activityResetTimer?.cancel();
+    _heartbeatTimer?.cancel();
     _channel?.unsubscribe();
     super.dispose();
   }

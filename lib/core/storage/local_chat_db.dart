@@ -16,6 +16,9 @@ abstract class ChatCacheStore {
   Future<ChatMessage?> getByClientMsgId(String clientMsgId);
   Future<DateTime?> getLastSyncedAt(String privateSpaceId);
   Future<void> setLastSyncedAt(String privateSpaceId, DateTime timestamp);
+  Future<Map<String, List<MessageReaction>>> getReactions(String privateSpaceId);
+  Future<void> upsertReaction(MessageReaction reaction);
+  Future<void> removeReaction({required String messageId, required String deviceId});
   Future<void> clearAll();
 }
 
@@ -23,6 +26,7 @@ abstract class ChatCacheStore {
 class InMemoryChatCacheStore implements ChatCacheStore {
   final Map<String, ChatMessage> _byClientId = {};
   final Map<String, DateTime> _syncCursor = {};
+  final Map<String, Map<String, MessageReaction>> _reactionsByMsg = {};
 
   @override
   Future<List<ChatMessage>> getMessages(String privateSpaceId, {int limit = 200}) async {
@@ -76,9 +80,37 @@ class InMemoryChatCacheStore implements ChatCacheStore {
   }
 
   @override
+  Future<Map<String, List<MessageReaction>>> getReactions(String privateSpaceId) async {
+    final result = <String, List<MessageReaction>>{};
+    for (final entry in _reactionsByMsg.entries) {
+      final list = entry.value.values
+          .where((r) => r.privateSpaceId == privateSpaceId)
+          .toList(growable: false);
+      if (list.isNotEmpty) result[entry.key] = list;
+    }
+    return result;
+  }
+
+  @override
+  Future<void> upsertReaction(MessageReaction reaction) async {
+    final map = _reactionsByMsg.putIfAbsent(reaction.messageId, () => {});
+    // Enforces 1 active reaction per participant per message.
+    map[reaction.deviceId] = reaction;
+  }
+
+  @override
+  Future<void> removeReaction({required String messageId, required String deviceId}) async {
+    final map = _reactionsByMsg[messageId];
+    if (map == null) return;
+    map.remove(deviceId);
+    if (map.isEmpty) _reactionsByMsg.remove(messageId);
+  }
+
+  @override
   Future<void> clearAll() async {
     _byClientId.clear();
     _syncCursor.clear();
+    _reactionsByMsg.clear();
   }
 }
 
@@ -89,13 +121,26 @@ class SqliteChatCacheStore implements ChatCacheStore {
   static const String _dbName = 'cupidchat_cache_v1.db';
   Database? _db;
 
+  Future<void> _createReactionsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS cached_reactions (
+        message_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        private_space_id TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (message_id, device_id)
+      )
+    ''');
+  }
+
   Future<Database> _open() async {
     if (_db != null) return _db!;
     final dbDir = await getDatabasesPath();
     final dbPath = p.join(dbDir, _dbName);
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE cached_messages (
@@ -123,6 +168,12 @@ class SqliteChatCacheStore implements ChatCacheStore {
             last_synced_at TEXT NOT NULL
           )
         ''');
+        await _createReactionsTable(db);
+      },
+      onUpgrade: (db, oldVersion, _) async {
+        if (oldVersion < 2) {
+          await _createReactionsTable(db);
+        }
       },
     );
     return _db!;
@@ -253,9 +304,58 @@ class SqliteChatCacheStore implements ChatCacheStore {
   }
 
   @override
+  Future<Map<String, List<MessageReaction>>> getReactions(String privateSpaceId) async {
+    final db = await _open();
+    final rows = await db.query(
+      'cached_reactions',
+      where: 'private_space_id = ?',
+      whereArgs: [privateSpaceId],
+    );
+    final grouped = <String, List<MessageReaction>>{};
+    for (final row in rows) {
+      final reaction = MessageReaction(
+        messageId: row['message_id'] as String,
+        privateSpaceId: row['private_space_id'] as String,
+        deviceId: row['device_id'] as String,
+        emoji: row['emoji'] as String,
+        createdAt: DateTime.parse(row['created_at'] as String).toUtc(),
+      );
+      grouped.putIfAbsent(reaction.messageId, () => []).add(reaction);
+    }
+    return grouped;
+  }
+
+  @override
+  Future<void> upsertReaction(MessageReaction reaction) async {
+    final db = await _open();
+    await db.insert(
+      'cached_reactions',
+      {
+        'message_id': reaction.messageId,
+        'device_id': reaction.deviceId,
+        'private_space_id': reaction.privateSpaceId,
+        'emoji': reaction.emoji,
+        'created_at': reaction.createdAt.toUtc().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> removeReaction({required String messageId, required String deviceId}) async {
+    final db = await _open();
+    await db.delete(
+      'cached_reactions',
+      where: 'message_id = ? AND device_id = ?',
+      whereArgs: [messageId, deviceId],
+    );
+  }
+
+  @override
   Future<void> clearAll() async {
     final db = await _open();
     await db.delete('cached_messages');
+    await db.delete('cached_reactions');
     await db.delete('sync_state');
   }
 }

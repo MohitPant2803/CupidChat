@@ -69,7 +69,30 @@ class ChatMessage {
 
   bool get isDeleted => deletedAt != null;
   bool get isEdited => editedAt != null && !isDeleted;
-  String get text => isDeleted ? 'This message was deleted' : ((body['text'] as String?) ?? '');
+  bool get isMediaExpired => (body['mediaExpired'] as bool?) ?? false;
+  String get text => isDeleted
+      ? 'This message was deleted'
+      : isMediaExpired
+          ? 'Expired media'
+          : ((body['text'] as String?) ?? '');
+
+  /// Short single-line summary used inside quoted reply previews.
+  String get replyPreviewText {
+    if (isDeleted) return 'Original message was deleted';
+    if (isMediaExpired) return 'Expired media';
+    switch (type) {
+      case MessageType.photo:
+        return text.isNotEmpty ? 'Photo: $text' : 'Photo';
+      case MessageType.video:
+        return text.isNotEmpty ? 'Video: $text' : 'Video';
+      case MessageType.voiceNote:
+        return 'Voice note';
+      case MessageType.sticker:
+        return 'Sticker';
+      case MessageType.text:
+        return text;
+    }
+  }
 
   ChatMessage copyWith({
     String? id,
@@ -128,4 +151,38 @@ class PeerDeviceInfo {
             ? DateTime.parse(row['last_seen_at'] as String).toUtc()
             : null,
       );
+}
+
+/// One active emoji reaction per participant per message.
+class MessageReaction {
+  const MessageReaction({
+    required this.messageId,
+    required this.privateSpaceId,
+    required this.deviceId,
+    required this.emoji,
+    required this.createdAt,
+  });
+
+  final String messageId;
+  final String privateSpaceId;
+  final String deviceId;
+  final String emoji;
+  final DateTime createdAt;
+
+  static MessageReaction fromRow(Map<String, dynamic> row) => MessageReaction(
+        messageId: row['message_id'] as String,
+        privateSpaceId: row['private_space_id'] as String,
+        deviceId: row['device_id'] as String,
+        emoji: row['emoji'] as String,
+        createdAt: row['created_at'] != null
+            ? DateTime.parse(row['created_at'] as String).toUtc()
+            : DateTime.now().toUtc(),
+      );
+}
+
+enum PeerActivity {
+  offline,
+  online,
+  typing,
+  recordingVoice,
 }
