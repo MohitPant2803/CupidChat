@@ -54,3 +54,15 @@ verify_jwt = false
 
 [functions.save-key-bundle]
 verify_jwt = false
+
+[functions.media-upload-url]
+verify_jwt = false
+
+[functions.media-confirm]
+verify_jwt = false
+
+[functions.media-download-url]
+verify_jwt = false
+
+[functions.media-cleanup]
+verify_jwt = false

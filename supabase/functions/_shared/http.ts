@@ -49,3 +49,9 @@ export async function parseJsonBody<T>(req: Request): Promise<T | null> {
 export function isNonEmptyString(v: unknown, maxLen = 4096): v is string {
   return typeof v === "string" && v.trim().length > 0 && v.length <= maxLen;
 }
+
+export function extractBearerToken(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (!auth || !auth.toLowerCase().startsWith("bearer ")) return null;
+  return auth.slice(7).trim();
+}

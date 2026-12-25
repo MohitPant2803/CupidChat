@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../addons/addon_registry.dart';
 import '../../config/app_config.dart';
@@ -9,6 +10,7 @@ import '../../core/chat/chat_repository.dart';
 import '../../core/models/chat_message.dart';
 import '../settings/device_management_screen.dart';
 import '../settings/safety_verification_screen.dart';
+import 'media_viewer_screen.dart';
 
 /// Main two-person E2EE conversation screen (Phase 4: replies, reactions,
 /// edit/delete, presence, last-seen, typing & recording indicators).
@@ -33,6 +35,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
   late final bool _ownsRepo;
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  final ImagePicker _picker = ImagePicker();
 
   ChatMessage? _replyTarget;
   ChatMessage? _editingTarget;
@@ -424,6 +427,13 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                               myDeviceId: myDeviceId,
                               highlighted: isHighlighted,
                               onLongPress: () => _showMessageActions(msg, isMine),
+                              onMediaTap: (msg.type == MessageType.photo ||
+                                          msg.type == MessageType.video) &&
+                                      msg.body['mediaId'] != null &&
+                                      !msg.isMediaExpired &&
+                                      !msg.isDeleted
+                                  ? () => _openMediaViewer(msg)
+                                  : null,
                               onReplyPreviewTap: msg.replyTo != null
                                   ? () => _jumpToMessage(msg.replyTo!)
                                   : null,
@@ -493,6 +503,11 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
               child: Row(
                 children: [
+                  IconButton(
+                    tooltip: 'Attach photo or video',
+                    icon: const Icon(Icons.attach_file_rounded),
+                    onPressed: _showAttachmentSheet,
+                  ),
                   if (composerActions.isNotEmpty)
                     IconButton(
                       tooltip: 'Add-ons',
@@ -532,6 +547,89 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
     );
   }
 
+  Future<void> _showAttachmentSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Photo from gallery'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickAndSendMedia(isVideo: false, source: ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickAndSendMedia(isVideo: false, source: ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Video from gallery'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickAndSendMedia(isVideo: true, source: ImageSource.gallery);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndSendMedia({
+    required bool isVideo,
+    required ImageSource source,
+  }) async {
+    try {
+      final XFile? file = isVideo
+          ? await _picker.pickVideo(source: source, maxDuration: const Duration(minutes: 5))
+          : await _picker.pickImage(source: source, maxWidth: 1920, imageQuality: 82);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final nameParts = file.name.split('.');
+      final ext = nameParts.length > 1 ? nameParts.last.toLowerCase() : (isVideo ? 'mp4' : 'jpg');
+      final caption = _composer.text.trim();
+      final replyTo = _replyTarget?.id;
+      _composer.clear();
+      setState(() => _replyTarget = null);
+      await _repo.sendMediaMessage(
+        type: isVideo ? MessageType.video : MessageType.photo,
+        plainBytes: bytes,
+        extension: ext,
+        caption: caption,
+        replyTo: replyTo,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not attach media item.')),
+      );
+    }
+  }
+
+  void _openMediaViewer(ChatMessage message) {
+    if (message.isMediaExpired || message.isDeleted) return;
+    if (message.body['mediaId'] == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MediaViewerScreen(
+          fileLoader: () => _repo.loadDecryptedMedia(message),
+          isVideo: message.type == MessageType.video,
+          mediaService: _repo.mediaService,
+          caption: message.text,
+        ),
+      ),
+    );
+  }
+
   void _showComposerAddons(BuildContext context, List<CupidAddonAction> actions) {
     showModalBottomSheet<void>(
       context: context,
@@ -565,6 +663,7 @@ class _MessageBubble extends StatelessWidget {
     required this.highlighted,
     this.replyOriginal,
     this.onLongPress,
+    this.onMediaTap,
     this.onReplyPreviewTap,
     this.onReactionTap,
     this.onRetry,
@@ -577,6 +676,7 @@ class _MessageBubble extends StatelessWidget {
   final String myDeviceId;
   final bool highlighted;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMediaTap;
   final VoidCallback? onReplyPreviewTap;
   final void Function(String emoji)? onReactionTap;
   final VoidCallback? onRetry;
@@ -603,7 +703,7 @@ class _MessageBubble extends StatelessWidget {
           crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
             InkWell(
-              onTap: onRetry,
+              onTap: onRetry ?? onMediaTap,
               onLongPress: onLongPress,
               borderRadius: BorderRadius.circular(16),
               child: AnimatedContainer(
@@ -647,19 +747,79 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ),
                       ),
-                    Text(
-                      message.text,
-                      style: text.bodyMedium?.copyWith(
-                        color: message.deliveryStatus == DeliveryStatus.failed
-                            ? scheme.onErrorContainer
-                            : fgColor,
-                        fontStyle: (message.isDeleted ||
-                                message.isMediaExpired ||
-                                message.decryptionFailed)
-                            ? FontStyle.italic
-                            : FontStyle.normal,
+                    if ((message.type == MessageType.photo ||
+                            message.type == MessageType.video) &&
+                        !message.isDeleted) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        margin: const EdgeInsets.only(bottom: 4),
+                        decoration: BoxDecoration(
+                          color: fgColor.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (message.body['uploading'] == true)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 8),
+                                child: SizedBox(
+                                  height: 16,
+                                  width: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              )
+                            else
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: Icon(
+                                  message.isMediaExpired
+                                      ? Icons.hide_image_outlined
+                                      : (message.type == MessageType.video
+                                          ? Icons.play_circle_outline_rounded
+                                          : Icons.image_outlined),
+                                  color: fgColor,
+                                ),
+                              ),
+                            Flexible(
+                              child: Text(
+                                message.isMediaExpired
+                                    ? 'Expired media'
+                                    : message.body['uploading'] == true
+                                        ? 'Encrypting & uploading...'
+                                        : (message.type == MessageType.video
+                                            ? 'Encrypted video • Tap to play'
+                                            : 'Encrypted photo • Tap to view'),
+                                style: text.bodySmall?.copyWith(
+                                  color: fgColor,
+                                  fontStyle: message.isMediaExpired
+                                      ? FontStyle.italic
+                                      : FontStyle.normal,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                      if (message.text.isNotEmpty && !message.isMediaExpired)
+                        Text(
+                          message.text,
+                          style: text.bodyMedium?.copyWith(color: fgColor),
+                        ),
+                    ] else
+                      Text(
+                        message.text,
+                        style: text.bodyMedium?.copyWith(
+                          color: message.deliveryStatus == DeliveryStatus.failed
+                              ? scheme.onErrorContainer
+                              : fgColor,
+                          fontStyle: (message.isDeleted ||
+                                  message.isMediaExpired ||
+                                  message.decryptionFailed)
+                              ? FontStyle.italic
+                              : FontStyle.normal,
+                        ),
+                      ),
                     const SizedBox(height: 4),
                     Row(
                       mainAxisSize: MainAxisSize.min,

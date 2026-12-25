@@ -33,14 +33,17 @@ class AppConfig {
     defaultValue: 24,
   );
 
+  /// 0 = keep photos/videos stored permanently (CupidChat default).
+  /// Set to a positive hour count (e.g. 48) if a fork wants auto-expiration.
   static const int mediaExpiryHours = int.fromEnvironment(
     'mediaExpiryHours',
-    defaultValue: 48,
+    defaultValue: 0,
   );
 
+  /// 0 = keep voice notes stored permanently (separate from photo/video policy).
   static const int voiceNoteRetentionDays = int.fromEnvironment(
     'voiceNoteRetentionDays',
-    defaultValue: 30,
+    defaultValue: 0,
   );
 
   static const bool enablePrivateAddons = bool.fromEnvironment(

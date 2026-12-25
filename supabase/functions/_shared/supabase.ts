@@ -53,13 +53,4 @@ export async function enforceRateLimit(
   return null;
 }
 
-/**
- * Extract the device_id from a verified Supabase Bearer JWT header.
- * NOTE: For sensitive endpoints we ALSO require a fresh ECDSA challenge signature
- * AND verify the live authorized_devices row in Postgres.
- */
-export function extractBearerToken(req: Request): string | null {
-  const auth = req.headers.get("authorization");
-  if (!auth || !auth.toLowerCase().startsWith("bearer ")) return null;
-  return auth.slice(7).trim();
-}
+export { extractBearerToken } from "./http.ts";

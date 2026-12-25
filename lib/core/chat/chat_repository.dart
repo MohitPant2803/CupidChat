@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,6 +9,7 @@ import '../../config/app_config.dart';
 import '../auth/auth_controller.dart';
 import '../crypto/e2ee_key_service.dart';
 import '../crypto/message_cipher.dart';
+import '../media/media_service.dart';
 import '../models/chat_message.dart';
 import '../storage/local_chat_db.dart';
 
@@ -19,16 +21,21 @@ class ChatRepository extends ChangeNotifier {
     E2eeKeyService? e2eeKeyService,
     MessageCipher? cipher,
     ChatCacheStore? cache,
+    MediaService? mediaService,
   })  : _auth = auth,
         _e2ee = e2eeKeyService ?? E2eeKeyService(),
         _cipher = cipher ?? MessageCipher(),
-        _cache = cache ?? SqliteChatCacheStore();
+        _cache = cache ?? SqliteChatCacheStore(),
+        _media = mediaService ?? MediaService();
 
   final AuthController _auth;
   final E2eeKeyService _e2ee;
   final MessageCipher _cipher;
   final ChatCacheStore _cache;
+  final MediaService _media;
   final Uuid _uuid = const Uuid();
+
+  MediaService get mediaService => _media;
 
   SupabaseClient? _client;
   RealtimeChannel? _channel;
@@ -768,6 +775,150 @@ class ChatRepository extends ChangeNotifier {
     await _cache.upsertMessage(msg.copyWith(body: const {'text': ''}, deletedAt: now));
     _messages = await _cache.getMessages(session.privateSpaceId);
     _notify();
+  }
+
+  /// Encrypts and uploads a photo, video, voice note, or sticker, then inserts
+  /// the E2EE message referencing the opaque Storage object & symmetric file key.
+  Future<void> sendMediaMessage({
+    required MessageType type,
+    required Uint8List plainBytes,
+    required String extension,
+    String caption = '',
+    String? replyTo,
+    Map<String, dynamic> extraMetadata = const {},
+  }) async {
+    final session = _auth.session;
+    if (session == null) throw StateError('Not paired.');
+
+    final clientMsgId = _uuid.v4();
+    final placeholder = ChatMessage(
+      clientMsgId: clientMsgId,
+      privateSpaceId: session.privateSpaceId,
+      senderDeviceId: session.deviceId,
+      type: type,
+      body: {
+        'text': caption,
+        'uploading': true,
+        'ext': extension,
+        ...extraMetadata,
+      },
+      replyTo: replyTo,
+      createdAt: DateTime.now().toUtc(),
+      deliveryStatus: DeliveryStatus.sending,
+    );
+    await _cache.upsertMessage(placeholder);
+    _messages = await _cache.getMessages(session.privateSpaceId);
+    _notify();
+
+    try {
+      final token = await _auth.ensureValidSessionToken();
+      final client = await _authedClient();
+      if (_peer == null) {
+        await _loadPeer(client, session.privateSpaceId, session.deviceId);
+      }
+      final peer = _peer;
+      final keyPair = await _e2ee.loadKeyPair();
+      final myPub = _localE2eePubB64 ?? await _e2ee.getPublicKeyBase64();
+      if (peer == null || keyPair == null || myPub == null) {
+        await _markFailed(placeholder, 'Partner or encryption key not ready.');
+        return;
+      }
+
+      // 1. Create the message row first with encrypted metadata placeholder so
+      //    media_files.message_id FK is satisfied immediately after upload.
+      final tempEnvelope = await _cipher.encryptMessage(
+        localKeyPair: keyPair,
+        localPubB64: myPub,
+        peerPubB64: peer.e2eePublicKey,
+        privateSpaceId: session.privateSpaceId,
+        clientMsgId: clientMsgId,
+        messageType: type.wireValue,
+        body: {'text': caption, 'uploading': true, 'ext': extension, ...extraMetadata},
+      );
+      final inserted = await client
+          .from('messages')
+          .upsert(
+            {
+              'private_space_id': session.privateSpaceId,
+              'sender_device_id': session.deviceId,
+              'client_msg_id': clientMsgId,
+              'message_type': type.wireValue,
+              'encrypted_payload': tempEnvelope.toJson(),
+              if (replyTo != null) 'reply_to': replyTo,
+            },
+            onConflict: 'sender_device_id,client_msg_id',
+          )
+          .select('id, created_at')
+          .single();
+
+      final serverId = inserted['id'] as String;
+      final createdAt = DateTime.parse(inserted['created_at'] as String).toUtc();
+
+      // 2. Encrypt media bytes, PUT to private Storage, confirm UTC timestamp.
+      final uploaded = await _media.encryptAndUpload(
+        bearerToken: token,
+        messageId: serverId,
+        fileType: type,
+        plainBytes: plainBytes,
+      );
+
+      // 3. Store the real mediaId + symmetric file key strictly inside the E2EE payload.
+      final finalBody = <String, dynamic>{
+        'text': caption,
+        'mediaId': uploaded.mediaId,
+        'mediaKey': uploaded.mediaKey.toJson(),
+        'ext': extension,
+        'size': uploaded.fileSize,
+        if (uploaded.expiresAt != null) 'expiresAt': uploaded.expiresAt!.toUtc().toIso8601String(),
+        ...extraMetadata,
+      };
+      final finalEnvelope = await _cipher.encryptMessage(
+        localKeyPair: keyPair,
+        localPubB64: myPub,
+        peerPubB64: peer.e2eePublicKey,
+        privateSpaceId: session.privateSpaceId,
+        clientMsgId: clientMsgId,
+        messageType: type.wireValue,
+        body: finalBody,
+      );
+      await client
+          .from('messages')
+          .update({'encrypted_payload': finalEnvelope.toJson()})
+          .eq('id', serverId);
+
+      await _cache.upsertMessage(
+        placeholder.copyWith(
+          id: serverId,
+          createdAt: createdAt,
+          body: finalBody,
+          deliveryStatus: DeliveryStatus.sent,
+          clearError: true,
+        ),
+      );
+      _isConnected = true;
+      _messages = await _cache.getMessages(session.privateSpaceId);
+      _notify();
+    } catch (_) {
+      await _markFailed(placeholder, 'Media upload failed. Check connection or storage quota.');
+    }
+  }
+
+  /// Downloads (if uncached) and decrypts a media message into app-private cache.
+  Future<File> loadDecryptedMedia(ChatMessage message) async {
+    final mediaId = message.body['mediaId'] as String?;
+    final rawKey = message.body['mediaKey'];
+    if (mediaId == null || rawKey is! Map) {
+      throw StateError('Media metadata unavailable.');
+    }
+    final key = EncryptedMediaKey.fromJson(Map<String, dynamic>.from(rawKey));
+    final ext = (message.body['ext'] as String?) ?? 'bin';
+    final token = await _auth.ensureValidSessionToken();
+    return _media.getDecryptedCachedFile(
+      bearerToken: token,
+      mediaId: mediaId,
+      mediaKey: key,
+      extension: ext,
+    );
   }
 
   /// Broadcast ephemeral typing indicator (never stored in DB).

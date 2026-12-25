@@ -14,6 +14,9 @@ export interface CupidEnv {
   invitationExpiryHours: number;
   jointRecoveryExpiryMinutes: number;
   jwtTtlSeconds: number;
+  photoVideoExpiryHours: number;
+  voiceNoteRetentionDays: number;
+  signedUrlTtlSeconds: number;
 }
 
 function requiredEnv(name: string, fallback?: string): string {
@@ -57,5 +60,12 @@ export function loadEnv(): CupidEnv {
       Deno.env.get("JOINT_RECOVERY_EXPIRY_MINUTES") ?? "30",
     ),
     jwtTtlSeconds: Number(Deno.env.get("DEVICE_JWT_TTL_SECONDS") ?? "1800"),
+    // 0 = permanent storage (CupidChat default; no auto-deletion).
+    photoVideoExpiryHours: Number(Deno.env.get("PHOTO_VIDEO_EXPIRY_HOURS") ?? "0"),
+    voiceNoteRetentionDays: Number(Deno.env.get("VOICE_NOTE_RETENTION_DAYS") ?? "0"),
+    signedUrlTtlSeconds: Math.min(
+      300,
+      Math.max(30, Number(Deno.env.get("SIGNED_URL_TTL_SECONDS") ?? "120")),
+    ),
   };
 }
