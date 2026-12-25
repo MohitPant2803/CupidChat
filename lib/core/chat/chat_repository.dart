@@ -50,7 +50,9 @@ class ChatRepository extends ChangeNotifier {
   UserPreferencesService get preferencesService => _prefs;
 
   SupabaseClient? _client;
+  String? _activeClientToken;
   RealtimeChannel? _channel;
+  Timer? _tokenRefreshTimer;
   bool _disposed = false;
   bool _conversationVisible = false;
   bool _isConnected = false;
@@ -98,13 +100,28 @@ class ChatRepository extends ChangeNotifier {
 
   Future<SupabaseClient> _authedClient() async {
     final token = await _auth.ensureValidSessionToken();
-    _client = SupabaseClient(
+    final existing = _client;
+    if (existing != null) {
+      if (_activeClientToken != token) {
+        _activeClientToken = token;
+        await existing.realtime.setAuth(token);
+      }
+      return existing;
+    }
+
+    // Use Supabase's native third-party accessToken callback so PostgREST,
+    // Realtime WebSocket, and Storage ALL receive our custom ES256 device JWT
+    // and never fall back to the anonymous publishable key.
+    final client = SupabaseClient(
       AppConfig.supabaseUrl,
       AppConfig.supabaseAnonKey,
-      headers: {'Authorization': 'Bearer $token'},
+      accessToken: () => _auth.ensureValidSessionToken(),
       authOptions: const AuthClientOptions(autoRefreshToken: false),
     );
-    return _client!;
+    await client.realtime.setAuth(token);
+    _client = client;
+    _activeClientToken = token;
+    return client;
   }
 
   Future<void> start() async {
@@ -137,6 +154,7 @@ class ChatRepository extends ChangeNotifier {
       await _syncMessagesAndReceipts(client, session.privateSpaceId, session.deviceId);
       await _subscribeRealtime(client, session.privateSpaceId, session.deviceId);
       _startHeartbeat();
+      _startTokenRefreshTimer();
       _isConnected = true;
       await flushOfflineQueue();
     } catch (_) {
@@ -450,6 +468,20 @@ class ChatRepository extends ChangeNotifier {
             _notify();
           },
         )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'authorized_devices',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'private_space_id',
+            value: spaceId,
+          ),
+          callback: (_) async {
+            await _loadPeer(client, spaceId, myDeviceId);
+            _notify();
+          },
+        )
         .onPresenceSync((_) {
           final state = channel.presenceState();
           var peerHere = false;
@@ -492,12 +524,15 @@ class ChatRepository extends ChangeNotifier {
             _notify();
           },
         )
-        .subscribe((status, _) async {
+        .subscribe((status, error) async {
           if (status == RealtimeSubscribeStatus.subscribed && _prefs.prefs.showOnlineStatus) {
             await channel.track({
               'device_id': myDeviceId,
               'online_at': DateTime.now().toUtc().toIso8601String(),
             });
+          } else if (status == RealtimeSubscribeStatus.channelError ||
+              status == RealtimeSubscribeStatus.timedOut) {
+            debugPrint('CupidChat Realtime status: $status (${error?.runtimeType ?? 'none'})');
           }
         });
 
@@ -1029,6 +1064,18 @@ class ChatRepository extends ChangeNotifier {
     });
   }
 
+  void _startTokenRefreshTimer() {
+    _tokenRefreshTimer?.cancel();
+    // Custom ES256 JWTs expire in 30m; refresh every 20m so Realtime stays authorized.
+    _tokenRefreshTimer = Timer.periodic(const Duration(minutes: 20), (_) async {
+      try {
+        await _authedClient();
+      } catch (_) {
+        // Will retry cleanly on next reconnect/resume.
+      }
+    });
+  }
+
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
     _touchLastSeen();
@@ -1054,9 +1101,11 @@ class ChatRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _connectivitySub?.cancel();
+    _tokenRefreshTimer?.cancel();
     _activityResetTimer?.cancel();
     _heartbeatTimer?.cancel();
     _channel?.unsubscribe();
+    _client?.dispose();
     super.dispose();
   }
 }

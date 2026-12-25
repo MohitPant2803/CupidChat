@@ -202,19 +202,23 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
               ),
             ),
           ),
-        GestureDetector(
-          onLongPressStart: (_) => _start(),
-          onLongPressMoveUpdate: _updateDrag,
-          onLongPressEnd: (_) => _stop(cancelled: _cancelling || _dragDx <= _cancelThresholdPx),
-          child: CircleAvatar(
-            radius: 20,
-            backgroundColor: _recording
-                ? (_cancelling ? scheme.error : scheme.primary)
-                : scheme.primary,
-            child: Icon(
-              _recording ? (_cancelling ? Icons.delete_outline : Icons.mic) : Icons.mic_none_rounded,
-              color: scheme.onPrimary,
-              size: 20,
+        Semantics(
+          label: _recording ? 'Recording voice note' : 'Hold to record voice note',
+          button: true,
+          child: GestureDetector(
+            onLongPressStart: (_) => _start(),
+            onLongPressMoveUpdate: _updateDrag,
+            onLongPressEnd: (_) => _stop(cancelled: _cancelling || _dragDx <= _cancelThresholdPx),
+            child: CircleAvatar(
+              radius: 20,
+              backgroundColor: _recording
+                  ? (_cancelling ? scheme.error : scheme.primary)
+                  : scheme.primary,
+              child: Icon(
+                _recording ? (_cancelling ? Icons.delete_outline : Icons.mic) : Icons.mic_none_rounded,
+                color: scheme.onPrimary,
+                size: 20,
+              ),
             ),
           ),
         ),

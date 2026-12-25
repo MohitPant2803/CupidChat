@@ -65,21 +65,25 @@ class _WaitingForPartnerScreenState extends State<WaitingForPartnerScreen> {
         headers: {'Authorization': 'Bearer $token'},
         authOptions: const AuthClientOptions(autoRefreshToken: false),
       );
-      final row = await client
-          .from('private_spaces')
-          .select('status')
-          .eq('id', session.privateSpaceId)
-          .maybeSingle();
-      if (row != null && row['status'] == 'paired') {
-        _pollTimer?.cancel();
-        await widget.auth.markPartnerJoined();
-        if (!mounted) return;
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => ConversationScreen(auth: widget.auth)),
-          (_) => false,
-        );
-      } else if (mounted) {
-        setState(() => _statusMessage = 'Still waiting for your partner to enter the code...');
+      try {
+        final row = await client
+            .from('private_spaces')
+            .select('status')
+            .eq('id', session.privateSpaceId)
+            .maybeSingle();
+        if (row != null && row['status'] == 'paired') {
+          _pollTimer?.cancel();
+          await widget.auth.markPartnerJoined();
+          if (!mounted) return;
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => ConversationScreen(auth: widget.auth)),
+            (_) => false,
+          );
+        } else if (mounted) {
+          setState(() => _statusMessage = 'Still waiting for your partner to enter the code...');
+        }
+      } finally {
+        await client.dispose();
       }
     } catch (_) {
       if (mounted) {

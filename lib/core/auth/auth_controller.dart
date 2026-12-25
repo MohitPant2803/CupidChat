@@ -68,6 +68,7 @@ class AuthController extends ChangeNotifier {
   AppBootState _bootState = AppBootState.loading;
   StoredSession? _session;
   String? _deviceSecurityLevel;
+  Future<String>? _refreshInFlight;
 
   AppBootState get bootState => _bootState;
   StoredSession? get session => _session;
@@ -266,6 +267,21 @@ class AuthController extends ChangeNotifier {
     if (current == null) throw StateError('Device is not paired.');
     if (current.isTokenValid) return current.sessionToken!;
 
+    // Single-flight guard: prevents concurrent PostgREST + Realtime requests
+    // from burning each other's challenge-response nonces.
+    final existing = _refreshInFlight;
+    if (existing != null) return existing;
+
+    final future = _refreshSessionToken(current);
+    _refreshInFlight = future;
+    try {
+      return await future;
+    } finally {
+      _refreshInFlight = null;
+    }
+  }
+
+  Future<String> _refreshSessionToken(StoredSession current) async {
     final nonce = await _api.requestChallenge(
       purpose: 'device_auth',
       deviceId: current.deviceId,
