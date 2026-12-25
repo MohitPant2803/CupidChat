@@ -324,9 +324,11 @@ export async function mintDeviceJwt(
     const encodedPayload = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
     const signingInput = `${encodedHeader}.${encodedPayload}`;
 
+    // Strip key_ops so strict Web Crypto runtimes accept JWKs carrying ["sign","verify"].
+    const { key_ops: _unusedKeyOps, ...cleanPrivateJwk } = signing.privateJwk;
     const key = await crypto.subtle.importKey(
       "jwk",
-      signing.privateJwk,
+      cleanPrivateJwk,
       { name: "ECDSA", namedCurve: "P-256" },
       false,
       ["sign"],
