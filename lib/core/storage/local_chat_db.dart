@@ -8,6 +8,10 @@ import '../models/chat_message.dart';
 /// Storage abstraction so unit tests can run in memory without SQLite platform channels.
 abstract class ChatCacheStore {
   Future<List<ChatMessage>> getMessages(String privateSpaceId, {int limit = 200});
+  Future<List<ChatMessage>> getPendingOutgoing({
+    required String privateSpaceId,
+    required String senderDeviceId,
+  });
   Future<void> upsertMessage(ChatMessage message);
   Future<void> updateDeliveryByServerId({
     required String serverMessageId,
@@ -36,6 +40,25 @@ class InMemoryChatCacheStore implements ChatCacheStore {
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     if (list.length <= limit) return list;
     return list.sublist(list.length - limit);
+  }
+
+  @override
+  Future<List<ChatMessage>> getPendingOutgoing({
+    required String privateSpaceId,
+    required String senderDeviceId,
+  }) async {
+    final pending = _byClientId.values
+        .where(
+          (m) =>
+              m.privateSpaceId == privateSpaceId &&
+              m.senderDeviceId == senderDeviceId &&
+              m.type == MessageType.text &&
+              (m.deliveryStatus == DeliveryStatus.sending ||
+                  m.deliveryStatus == DeliveryStatus.failed),
+        )
+        .toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return pending;
   }
 
   @override
@@ -205,6 +228,28 @@ class SqliteChatCacheStore implements ChatCacheStore {
       whereArgs: [privateSpaceId],
       orderBy: 'created_at ASC',
       limit: limit,
+    );
+    return rows.map(_fromRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<ChatMessage>> getPendingOutgoing({
+    required String privateSpaceId,
+    required String senderDeviceId,
+  }) async {
+    final db = await _open();
+    final rows = await db.query(
+      'cached_messages',
+      where:
+          'private_space_id = ? AND sender_device_id = ? AND message_type = ? AND delivery_status IN (?, ?)',
+      whereArgs: [
+        privateSpaceId,
+        senderDeviceId,
+        MessageType.text.wireValue,
+        DeliveryStatus.sending.wireValue,
+        DeliveryStatus.failed.wireValue,
+      ],
+      orderBy: 'created_at ASC',
     );
     return rows.map(_fromRow).toList(growable: false);
   }

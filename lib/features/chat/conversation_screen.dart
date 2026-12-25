@@ -11,8 +11,8 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/chat/chat_repository.dart';
 import '../../core/models/chat_message.dart';
 import '../../core/stickers/sticker_store.dart';
-import '../settings/device_management_screen.dart';
 import '../settings/safety_verification_screen.dart';
+import '../settings/settings_screen.dart';
 import 'media_viewer_screen.dart';
 import 'widgets/sticker_bubble.dart';
 import 'widgets/sticker_picker_sheet.dart';
@@ -365,12 +365,12 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
             },
           ),
           IconButton(
-            tooltip: 'Device & recovery',
+            tooltip: 'Settings & privacy',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => DeviceManagementScreen(auth: widget.auth),
+                  builder: (_) => SettingsScreen(auth: widget.auth, repo: _repo),
                 ),
               );
             },

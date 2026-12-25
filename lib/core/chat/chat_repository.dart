@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -11,10 +12,12 @@ import '../crypto/e2ee_key_service.dart';
 import '../crypto/message_cipher.dart';
 import '../media/media_service.dart';
 import '../models/chat_message.dart';
+import '../notifications/push_notification_service.dart';
 import '../storage/local_chat_db.dart';
+import '../storage/user_preferences_service.dart';
 
-/// Manages E2EE messaging, SQLite caching, Realtime synchronization, and real
-/// delivered/read receipts for the single private conversation.
+/// Manages E2EE messaging, SQLite caching, Realtime synchronization, offline
+/// retry queue, privacy-safe push triggers, and real delivered/read receipts.
 class ChatRepository extends ChangeNotifier {
   ChatRepository({
     required AuthController auth,
@@ -22,20 +25,29 @@ class ChatRepository extends ChangeNotifier {
     MessageCipher? cipher,
     ChatCacheStore? cache,
     MediaService? mediaService,
+    UserPreferencesService? preferencesService,
+    PushNotificationService? pushService,
   })  : _auth = auth,
         _e2ee = e2eeKeyService ?? E2eeKeyService(),
         _cipher = cipher ?? MessageCipher(),
         _cache = cache ?? SqliteChatCacheStore(),
-        _media = mediaService ?? MediaService();
+        _media = mediaService ?? MediaService(),
+        _prefs = preferencesService ?? UserPreferencesService(),
+        _push = pushService ?? PushNotificationService();
 
   final AuthController _auth;
   final E2eeKeyService _e2ee;
   final MessageCipher _cipher;
   final ChatCacheStore _cache;
   final MediaService _media;
+  final UserPreferencesService _prefs;
+  final PushNotificationService _push;
   final Uuid _uuid = const Uuid();
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  bool _flushingQueue = false;
 
   MediaService get mediaService => _media;
+  UserPreferencesService get preferencesService => _prefs;
 
   SupabaseClient? _client;
   RealtimeChannel? _channel;
@@ -103,10 +115,12 @@ class ChatRepository extends ChangeNotifier {
     _lastError = null;
     _notify();
 
-    // Load local cache immediately so offline opens remain responsive.
+    // Load local preferences and cache immediately so offline opens stay instant.
+    await _prefs.load();
     _localE2eePubB64 = await _e2ee.getPublicKeyBase64();
     _messages = await _cache.getMessages(session.privateSpaceId);
     _reactionsByMessageId = await _cache.getReactions(session.privateSpaceId);
+    _startConnectivityMonitor();
     _notify();
 
     if (!AppConfig.isBackendConfigured) {
@@ -124,6 +138,7 @@ class ChatRepository extends ChangeNotifier {
       await _subscribeRealtime(client, session.privateSpaceId, session.deviceId);
       _startHeartbeat();
       _isConnected = true;
+      await flushOfflineQueue();
     } catch (_) {
       _isConnected = false;
       _lastError = 'Offline or unable to sync right now. Cached messages are shown.';
@@ -145,6 +160,7 @@ class ChatRepository extends ChangeNotifier {
       }
       _isConnected = true;
       _lastError = null;
+      await flushOfflineQueue();
     } catch (_) {
       _isConnected = false;
       _lastError = 'Unable to reach server. Retrying when online.';
@@ -477,7 +493,7 @@ class ChatRepository extends ChangeNotifier {
           },
         )
         .subscribe((status, _) async {
-          if (status == RealtimeSubscribeStatus.subscribed) {
+          if (status == RealtimeSubscribeStatus.subscribed && _prefs.prefs.showOnlineStatus) {
             await channel.track({
               'device_id': myDeviceId,
               'online_at': DateTime.now().toUtc().toIso8601String(),
@@ -496,6 +512,7 @@ class ChatRepository extends ChangeNotifier {
     required bool markRead,
   }) async {
     final nowIso = DateTime.now().toUtc().toIso8601String();
+    final allowReadReceipt = markRead && _prefs.prefs.sendReadReceipts;
     try {
       await client.from('message_receipts').upsert(
         {
@@ -503,7 +520,7 @@ class ChatRepository extends ChangeNotifier {
           'private_space_id': spaceId,
           'recipient_device_id': myDeviceId,
           'delivered_at': nowIso,
-          if (markRead) 'read_at': nowIso,
+          if (allowReadReceipt) 'read_at': nowIso,
         },
         onConflict: 'message_id,recipient_device_id',
       );
@@ -632,6 +649,8 @@ class ChatRepository extends ChangeNotifier {
       _isConnected = true;
       _messages = await _cache.getMessages(session.privateSpaceId);
       _notify();
+      final tok = await _auth.ensureValidSessionToken();
+      unawaited(_push.notifyPeerNewMessage(bearerToken: tok));
     } catch (_) {
       await _markFailed(msg, 'Not sent — tap to retry.');
     }
@@ -898,6 +917,7 @@ class ChatRepository extends ChangeNotifier {
       _isConnected = true;
       _messages = await _cache.getMessages(session.privateSpaceId);
       _notify();
+      unawaited(_push.notifyPeerNewMessage(bearerToken: token));
     } catch (_) {
       await _markFailed(placeholder, 'Media upload failed. Check connection or storage quota.');
     }
@@ -944,6 +964,71 @@ class ChatRepository extends ChangeNotifier {
     }
   }
 
+  /// Retries all queued offline/failed text messages chronologically using their
+  /// original `client_msg_id` so the backend UNIQUE constraint prevents duplicates.
+  Future<void> flushOfflineQueue() async {
+    final session = _auth.session;
+    if (session == null || _flushingQueue || !AppConfig.isBackendConfigured) return;
+    _flushingQueue = true;
+    try {
+      final pending = await _cache.getPendingOutgoing(
+        privateSpaceId: session.privateSpaceId,
+        senderDeviceId: session.deviceId,
+      );
+      for (final msg in pending) {
+        await _transmitMessage(msg);
+      }
+    } finally {
+      _flushingQueue = false;
+    }
+  }
+
+  Future<void> savePreferencesAndSync(CupidPreferences next) async {
+    final previousLabel = _prefs.prefs.displayLabel;
+    await _prefs.update(next);
+    final session = _auth.session;
+    if (session == null || !AppConfig.isBackendConfigured) return;
+    try {
+      final client = await _authedClient();
+      await client.from('user_preferences').upsert(
+        {
+          'device_id': session.deviceId,
+          'notification_settings': next.toNotificationJson(),
+          'privacy_settings': next.toPrivacyJson(),
+          'media_settings': next.toMediaJson(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        onConflict: 'device_id',
+      );
+      if (next.displayLabel.trim().isNotEmpty && next.displayLabel != previousLabel) {
+        await client.rpc('update_device_label', params: {'p_label': next.displayLabel.trim()});
+      }
+      if (!next.showOnlineStatus) {
+        await _channel?.untrack();
+      } else {
+        await _channel?.track({
+          'device_id': session.deviceId,
+          'online_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    } catch (_) {
+      // Preferences stay saved locally and retry on next change/sync.
+    }
+  }
+
+  void _startConnectivityMonitor() {
+    _connectivitySub?.cancel();
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final online = results.any((r) => r != ConnectivityResult.none);
+      if (online && !_isConnected) {
+        refresh();
+      } else if (!online) {
+        _isConnected = false;
+        _notify();
+      }
+    });
+  }
+
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
     _touchLastSeen();
@@ -951,6 +1036,7 @@ class ChatRepository extends ChangeNotifier {
   }
 
   Future<void> _touchLastSeen() async {
+    if (!_prefs.prefs.showOnlineStatus) return;
     final client = _client;
     if (client == null) return;
     try {
@@ -967,6 +1053,7 @@ class ChatRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _connectivitySub?.cancel();
     _activityResetTimer?.cancel();
     _heartbeatTimer?.cancel();
     _channel?.unsubscribe();
