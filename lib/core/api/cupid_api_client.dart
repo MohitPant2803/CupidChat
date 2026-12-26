@@ -38,7 +38,7 @@ class CupidApiClient {
     if (_baseUrl.isEmpty || _baseUrl.contains('YOUR_PROJECT_REF')) {
       throw const CupidApiException(
         code: 'BACKEND_NOT_CONFIGURED',
-        message: 'Supabase backend URL is not configured yet.',
+        message: 'App setup is incomplete.',
         statusCode: 0,
       );
     }

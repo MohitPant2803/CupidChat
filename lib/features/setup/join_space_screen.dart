@@ -16,7 +16,7 @@ class JoinSpaceScreen extends StatefulWidget {
 
 class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
   final _inviteController = TextEditingController();
-  final _labelController = TextEditingController(text: 'Partner Android phone');
+  final _labelController = TextEditingController(text: 'Partner');
   bool _loading = false;
   String? _error;
   PairResult? _paired;
@@ -31,7 +31,7 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
   Future<void> _join() async {
     final code = _inviteController.text.trim();
     if (code.isEmpty) {
-      setState(() => _error = 'Enter the invitation code shared by your partner.');
+      setState(() => _error = 'Enter the invite code from your partner.');
       return;
     }
     setState(() {
@@ -50,7 +50,7 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
       setState(() => _error = e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _error = 'Could not join space. Please verify the code and try again.');
+      setState(() => _error = 'Could not join. Please check the code and try again.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -70,8 +70,7 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Enter the single-use invitation code generated on your partner’s phone. '
-                      'Recovery codes cannot be used here.',
+                      'Enter the invite code your partner shared with you.',
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 20),
@@ -80,7 +79,7 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
                       textCapitalization: TextCapitalization.characters,
                       autocorrect: false,
                       decoration: const InputDecoration(
-                        labelText: 'Invitation code',
+                        labelText: 'Invite code',
                         hintText: 'XXXX-XXXX-XXXX-XXXX',
                       ),
                     ),
@@ -89,8 +88,8 @@ class _JoinSpaceScreenState extends State<JoinSpaceScreen> {
                       controller: _labelController,
                       maxLength: 64,
                       decoration: const InputDecoration(
-                        labelText: 'Device label',
-                        hintText: 'e.g. Partner’s phone',
+                        labelText: 'Your name',
+                        hintText: 'e.g. Partner',
                       ),
                     ),
                     if (_error != null) ...[

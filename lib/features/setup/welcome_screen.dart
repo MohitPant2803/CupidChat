@@ -36,8 +36,7 @@ class WelcomeScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    'Backend config missing. Fill config/app_secrets.json and run with '
-                    '--dart-define-from-file=config/app_secrets.json.',
+                    'App setup is incomplete. Please contact the app owner.',
                     style: textTheme.bodySmall?.copyWith(
                       color: colorScheme.onErrorContainer,
                     ),
@@ -59,7 +58,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'One private space. Two people. Two authorized devices.',
+                'Just the two of us.',
                 textAlign: TextAlign.center,
                 style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,

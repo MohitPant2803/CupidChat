@@ -15,7 +15,7 @@ class RecoveryScreen extends StatefulWidget {
 
 class _RecoveryScreenState extends State<RecoveryScreen> {
   final _codeController = TextEditingController();
-  final _labelController = TextEditingController(text: 'Replacement Android phone');
+  final _labelController = TextEditingController(text: 'My new phone');
   bool _loading = false;
   String? _error;
 
@@ -29,7 +29,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
   Future<void> _restore() async {
     final code = _codeController.text.trim();
     if (code.isEmpty) {
-      setState(() => _error = 'Enter your private recovery code (starts with RC-).');
+      setState(() => _error = 'Enter your recovery code.');
       return;
     }
     setState(() {
@@ -46,16 +46,16 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
         context: context,
         barrierDismissible: false,
         builder: (ctx) => AlertDialog(
-          title: const Text('Access restored'),
+          title: const Text('Welcome back'),
           content: Text(
-            '${result.notice}\n\n'
-            'Partner status: ${result.peerConnected ? 'Still connected' : 'Not currently active'}.\n'
-            'History key backup: ${result.historyKeyRestored ? 'Restored' : 'Unavailable (new messages only)'}.',
+            'This phone is now connected and your old phone has been signed out.\n\n'
+            'Partner: ${result.peerConnected ? 'Connected' : 'Not connected right now'}.\n'
+            'Past messages: ${result.historyKeyRestored ? 'Restored' : 'New messages only'}.',
           ),
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Open conversation'),
+              child: const Text('Open chat'),
             ),
           ],
         ),
@@ -70,7 +70,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       setState(() => _error = e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _error = 'Recovery failed. Please verify the code and try again.');
+      setState(() => _error = 'Could not restore access. Please check your code and try again.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -94,9 +94,8 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  'Restoring will register this phone as your authorized device and '
-                  'immediately revoke your previous phone. Locally cached data on the '
-                  'old device may not be recoverable.',
+                  'This connects your new phone and signs out your old one. '
+                  'Old phone drafts may not carry over.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -106,7 +105,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                 textCapitalization: TextCapitalization.characters,
                 autocorrect: false,
                 decoration: const InputDecoration(
-                  labelText: 'Private recovery code',
+                  labelText: 'Recovery code',
                   hintText: 'RC-XXXX-XXXX-...',
                 ),
               ),
@@ -115,7 +114,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                 controller: _labelController,
                 maxLength: 64,
                 decoration: const InputDecoration(
-                  labelText: 'Replacement device label',
+                  labelText: 'Your name',
                 ),
               ),
               if (_error != null) ...[
@@ -131,7 +130,7 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                         width: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Verify & restore access'),
+                    : const Text('Restore access'),
               ),
             ],
           ),

@@ -248,7 +248,7 @@ class AuthController extends ChangeNotifier {
       peerConnected: (res['peerConnected'] as bool?) ?? false,
       historyKeyRestored: keyRestored,
       notice: (res['notice'] as String?) ??
-          'Previous device revoked. Locally cached data on the old phone may not be recoverable.',
+          'Your old phone has been signed out. Drafts saved only on that phone may not carry over.',
     );
   }
 

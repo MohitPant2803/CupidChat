@@ -65,20 +65,24 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     try {
       final res = await widget.auth.approveJointRecoveryForPartner();
       final code = res['invitationCode'] as String;
-      final targetSlot = res['targetSlot'] as String;
-      final expiresAt = res['expiresAt'] as String;
+      final expiresAtRaw = res['expiresAt'] as String;
+      final localExp = DateTime.tryParse(expiresAtRaw)?.toLocal();
+      final expLabel = localExp == null
+          ? expiresAtRaw
+          : '${localExp.day.toString().padLeft(2, '0')}/${localExp.month.toString().padLeft(2, '0')} '
+              'at ${localExp.hour.toString().padLeft(2, '0')}:${localExp.minute.toString().padLeft(2, '0')}';
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Joint recovery code created'),
+          title: const Text('Reconnect code ready'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Share this short-lived single-use code with your partner to restore '
-                'the "$targetSlot" slot. Their old device will be revoked once claimed.',
+              const Text(
+                'Share this one-time code with your partner so they can reconnect. '
+                'Their old phone will be signed out once they use it.',
               ),
               const SizedBox(height: 12),
               SelectableText(
@@ -90,7 +94,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text('Expires UTC: ${expiresAt.substring(0, 16).replaceFirst('T', ' ')}'),
+              Text('Expires $expLabel'),
             ],
           ),
           actions: [
@@ -113,7 +117,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     } on CupidApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to create joint recovery code.');
+      if (mounted) setState(() => _error = 'Could not create a reconnect code.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -123,10 +127,10 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Disconnect & lock private space?'),
+        title: const Text('Disconnect this phone?'),
         content: const Text(
-          'This revokes this device immediately and locks the space so no third party '
-          'can join. Re-entry will require your private recovery code or joint recovery.',
+          'This signs out this phone right away and keeps your space private. '
+          'You’ll need your recovery code or a reconnect code from your partner to return.',
         ),
         actions: [
           TextButton(
@@ -135,7 +139,7 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Disconnect & lock'),
+            child: const Text('Disconnect'),
           ),
         ],
       ),
@@ -164,23 +168,19 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.auth.session;
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Device & recovery')),
+      appBar: AppBar(title: const Text('Phones & recovery')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Card(
+            const Card(
               child: ListTile(
-                leading: const Icon(Icons.smartphone_rounded),
-                title: Text('Authorized slot: ${session?.participantSlot ?? '-'}'),
-                subtitle: Text(
-                  'Keystore: ${widget.auth.deviceSecurityLevel ?? 'unknown'} • '
-                  'Epoch: ${session?.authEpoch ?? '-'}',
-                ),
+                leading: Icon(Icons.smartphone_rounded),
+                title: Text('This phone is connected'),
+                subtitle: Text('Only you and your partner can access this chat.'),
               ),
             ),
             if (_error != null) ...[
@@ -193,15 +193,15 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
             const SizedBox(height: 16),
             ListTile(
               leading: const Icon(Icons.key_rounded),
-              title: const Text('Regenerate recovery code'),
-              subtitle: const Text('Invalidates your previous code and generates a new one.'),
+              title: const Text('New recovery code'),
+              subtitle: const Text('Replaces your old recovery code with a new one.'),
               onTap: _busy ? null : _regenerateRecovery,
             ),
             ListTile(
               leading: const Icon(Icons.handshake_rounded),
-              title: const Text('Approve partner joint recovery'),
+              title: const Text('Reconnect code for partner'),
               subtitle: const Text(
-                'Generate a short-lived code if your partner lost both phone and recovery code.',
+                'Make a one-time code if your partner lost both their phone and recovery code.',
               ),
               onTap: _busy ? null : _issueJointRecovery,
             ),
@@ -209,10 +209,10 @@ class _DeviceManagementScreenState extends State<DeviceManagementScreen> {
             ListTile(
               leading: Icon(Icons.lock_outline_rounded, color: scheme.error),
               title: Text(
-                'Disconnect & lock private space',
+                'Disconnect this phone',
                 style: TextStyle(color: scheme.error),
               ),
-              subtitle: const Text('Revokes this device and prevents any third party from joining.'),
+              subtitle: const Text('Signs out this phone and keeps your chat private.'),
               onTap: _busy ? null : _disconnect,
             ),
           ],

@@ -18,7 +18,7 @@ class LostIdentityScreen extends StatelessWidget {
     final text = Theme.of(context).textTheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Device identity missing')),
+      appBar: AppBar(title: const Text('Reconnect your phone')),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -29,16 +29,15 @@ class LostIdentityScreen extends StatelessWidget {
               Icon(Icons.shield_outlined, size: 56, color: scheme.error),
               const SizedBox(height: 16),
               Text(
-                'We could not find this device’s secure key',
+                'Your phone needs to reconnect',
                 textAlign: TextAlign.center,
                 style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
               Text(
-                'For your privacy, CupidChat never silently creates a new identity after '
-                'app data is lost or reset. Use your private recovery code to restore '
-                'access, or ask your still-connected partner to generate a one-time '
-                'joint recovery invitation code.',
+                'App data on this phone was cleared or reset. To keep your chat '
+                'private, enter your recovery code or ask your partner for a '
+                'reconnect code.',
                 textAlign: TextAlign.center,
                 style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -49,7 +48,7 @@ class LostIdentityScreen extends StatelessWidget {
                     MaterialPageRoute(builder: (_) => RecoveryScreen(auth: auth)),
                   );
                 },
-                child: const Text('Restore with my recovery code'),
+                child: const Text('Use my recovery code'),
               ),
               const SizedBox(height: 12),
               OutlinedButton(
@@ -58,7 +57,7 @@ class LostIdentityScreen extends StatelessWidget {
                     MaterialPageRoute(builder: (_) => JoinSpaceScreen(auth: auth)),
                   );
                 },
-                child: const Text('Use partner’s joint recovery invite'),
+                child: const Text('Use partner’s reconnect code'),
               ),
             ],
           ),

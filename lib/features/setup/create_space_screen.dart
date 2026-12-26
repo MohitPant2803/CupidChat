@@ -15,7 +15,7 @@ class CreateSpaceScreen extends StatefulWidget {
 }
 
 class _CreateSpaceScreenState extends State<CreateSpaceScreen> {
-  final _labelController = TextEditingController(text: 'Owner Android phone');
+  final _labelController = TextEditingController(text: 'My phone');
   bool _loading = false;
   String? _error;
   CreateSpaceResult? _created;
@@ -62,8 +62,7 @@ class _CreateSpaceScreenState extends State<CreateSpaceScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'This device will generate a hardware-backed identity key and create '
-                      'your private space for exactly two people.',
+                      'Set up a private space just for the two of you.',
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 20),
@@ -71,8 +70,8 @@ class _CreateSpaceScreenState extends State<CreateSpaceScreen> {
                       controller: _labelController,
                       maxLength: 64,
                       decoration: const InputDecoration(
-                        labelText: 'Device label',
-                        hintText: 'e.g. Mohit’s phone',
+                        labelText: 'Your name',
+                        hintText: 'e.g. Mohit',
                       ),
                     ),
                     if (_error != null) ...[
@@ -91,13 +90,13 @@ class _CreateSpaceScreenState extends State<CreateSpaceScreen> {
                               width: 20,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Create space & generate codes'),
+                          : const Text('Create space'),
                     ),
                   ],
                 )
               : RecoveryCodeCard(
                   recoveryCode: created.recoveryCode,
-                  confirmButtonLabel: 'Show partner invitation code',
+                  confirmButtonLabel: 'Continue to invite code',
                   onConfirmed: () {
                     Navigator.of(context).pushReplacement(
                       MaterialPageRoute(

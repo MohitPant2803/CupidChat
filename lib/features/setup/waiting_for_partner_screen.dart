@@ -111,7 +111,7 @@ class _WaitingForPartnerScreenState extends State<WaitingForPartnerScreen> {
               Icon(Icons.hourglass_top_rounded, size: 48, color: scheme.primary),
               const SizedBox(height: 16),
               Text(
-                'Share this single-use code with your partner',
+                'Share this one-time code with your partner',
                 textAlign: TextAlign.center,
                 style: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
               ),
@@ -136,7 +136,14 @@ class _WaitingForPartnerScreenState extends State<WaitingForPartnerScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Expires UTC: ${widget.expiresAt.toUtc().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+                      () {
+                        final local = widget.expiresAt.toLocal();
+                        final hh = local.hour.toString().padLeft(2, '0');
+                        final mm = local.minute.toString().padLeft(2, '0');
+                        final d = local.day.toString().padLeft(2, '0');
+                        final mo = local.month.toString().padLeft(2, '0');
+                        return 'Expires $d/$mo at $hh:$mm';
+                      }(),
                       style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ],
@@ -170,8 +177,7 @@ class _WaitingForPartnerScreenState extends State<WaitingForPartnerScreen> {
               ],
               const Spacer(),
               Text(
-                'Once your partner connects, this code becomes permanently invalid '
-                'and no third device can ever join this space.',
+                'Once your partner joins, this code stops working and nobody else can enter.',
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),

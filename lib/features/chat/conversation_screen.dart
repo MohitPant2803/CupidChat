@@ -50,6 +50,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
   String? _highlightedServerId;
   Timer? _highlightTimer;
   Timer? _typingIdleTimer;
+  bool _isRecordingVoice = false;
   int _lastMessageCount = 0;
 
   @override
@@ -170,7 +171,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
       builder: (ctx) => AlertDialog(
         title: const Text('Delete message?'),
         content: const Text(
-          'This replaces the encrypted message content with a deleted notice for both participants.',
+          'This removes the message for both of you.',
         ),
         actions: [
           TextButton(
@@ -199,7 +200,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
     final index = _repo.messages.indexWhere((m) => m.id == serverMessageId);
     if (index == -1) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Original message is not loaded locally.')),
+        const SnackBar(content: Text('Could not find that message.')),
       );
       return;
     }
@@ -294,7 +295,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
   }
 
   String _subtitleText() {
-    if (!_repo.isConnected) return 'Offline • local cache';
+    if (!_repo.isConnected) return 'Offline';
     if (_repo.peer == null) return 'Waiting for partner';
     switch (_repo.peerActivity) {
       case PeerActivity.typing:
@@ -305,7 +306,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
         return 'Online';
       case PeerActivity.offline:
         final seen = _repo.peer?.lastSeenAt?.toLocal();
-        if (seen == null) return 'Encrypted • connected';
+        if (seen == null) return 'Connected';
         final hh = seen.hour.toString().padLeft(2, '0');
         final mm = seen.minute.toString().padLeft(2, '0');
         return 'Last seen $hh:$mm';
@@ -350,7 +351,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
             ),
           ),
           IconButton(
-            tooltip: 'Encryption safety code',
+            tooltip: 'Privacy code',
             icon: const Icon(Icons.verified_user_outlined),
             onPressed: () {
               Navigator.of(context).push(
@@ -365,7 +366,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
             },
           ),
           IconButton(
-            tooltip: 'Settings & privacy',
+            tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () {
               Navigator.of(context).push(
@@ -410,7 +411,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                           child: Padding(
                             padding: const EdgeInsets.all(32),
                             child: Text(
-                              'Your private space is ready.\nSend your first encrypted message.',
+                              'Your private space is ready.\nSay hi.',
                               textAlign: TextAlign.center,
                               style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                             ),
@@ -520,39 +521,50 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
               child: Row(
                 children: [
-                  IconButton(
-                    tooltip: 'Attach photo or video',
-                    icon: const Icon(Icons.attach_file_rounded),
-                    onPressed: _showAttachmentSheet,
-                  ),
-                  IconButton(
-                    tooltip: 'Stickers',
-                    icon: const Icon(Icons.sticky_note_2_outlined),
-                    onPressed: _openStickerPicker,
-                  ),
-                  if (composerActions.isNotEmpty)
-                    IconButton(
-                      tooltip: 'Add-ons',
-                      icon: const Icon(Icons.auto_awesome_outlined),
-                      onPressed: () => _showComposerAddons(context, composerActions),
-                    ),
                   Expanded(
-                    child: TextField(
-                      controller: _composer,
-                      minLines: 1,
-                      maxLines: 4,
-                      textCapitalization: TextCapitalization.sentences,
-                      onChanged: _onComposerChanged,
-                      onSubmitted: (_) => _submitComposer(),
-                      decoration: InputDecoration(
-                        hintText: _editingTarget != null ? 'Edit message' : 'Message',
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                      ),
-                    ),
+                    child: _isRecordingVoice
+                        ? const SizedBox.shrink()
+                        : Row(
+                            children: [
+                              IconButton(
+                                tooltip: 'Attach photo or video',
+                                icon: const Icon(Icons.attach_file_rounded),
+                                onPressed: _showAttachmentSheet,
+                              ),
+                              IconButton(
+                                tooltip: 'Stickers',
+                                icon: const Icon(Icons.sticky_note_2_outlined),
+                                onPressed: _openStickerPicker,
+                              ),
+                              if (composerActions.isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Add-ons',
+                                  icon: const Icon(Icons.auto_awesome_outlined),
+                                  onPressed: () => _showComposerAddons(context, composerActions),
+                                ),
+                              Expanded(
+                                child: TextField(
+                                  controller: _composer,
+                                  minLines: 1,
+                                  maxLines: 4,
+                                  textCapitalization: TextCapitalization.sentences,
+                                  onChanged: _onComposerChanged,
+                                  onSubmitted: (_) => _submitComposer(),
+                                  decoration: InputDecoration(
+                                    hintText: _editingTarget != null ? 'Edit message' : 'Message',
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(22),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                   const SizedBox(width: 6),
                   if (_composer.text.trim().isNotEmpty || _editingTarget != null)
@@ -564,6 +576,9 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
                   else
                     VoiceRecordButton(
                       onRecordingStateChanged: (isRec) {
+                        if (mounted && _isRecordingVoice != isRec) {
+                          setState(() => _isRecordingVoice = isRec);
+                        }
                         _repo.broadcastActivity(isRec ? 'recording_voice' : 'idle');
                       },
                       onRecordingComplete: _sendVoiceNote,
@@ -646,7 +661,7 @@ class _ConversationScreenState extends State<ConversationScreen> with WidgetsBin
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not attach media item.')),
+        const SnackBar(content: Text('Could not attach that photo or video.')),
       );
     }
   }
@@ -878,12 +893,12 @@ class _MessageBubble extends StatelessWidget {
                             Flexible(
                               child: Text(
                                 message.isMediaExpired
-                                    ? 'Expired media'
+                                    ? 'No longer available'
                                     : message.body['uploading'] == true
-                                        ? 'Encrypting & uploading...'
+                                        ? 'Sending...'
                                         : (message.type == MessageType.video
-                                            ? 'Encrypted video • Tap to play'
-                                            : 'Encrypted photo • Tap to view'),
+                                            ? 'Video • Tap to play'
+                                            : 'Photo • Tap to view'),
                                 style: text.bodySmall?.copyWith(
                                   color: fgColor,
                                   fontStyle: message.isMediaExpired

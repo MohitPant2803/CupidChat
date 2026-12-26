@@ -21,8 +21,12 @@ class RecordedVoiceNote {
   final String extension;
 }
 
-/// Hold-to-record mic button with slide-to-cancel gesture, duration timer,
-/// amplitude waveform capture, and Realtime recording indicator callback.
+/// Voice-note mic control supporting BOTH:
+///   - **Tap once** to start/record, then tap Trash to cancel or Send to share.
+///   - **Hold & release** to record quickly (slide left to cancel).
+///
+/// Fixing the real-phone issue where a single tap did nothing and the first-time
+/// permission dialog cancelled `onLongPressStart` immediately.
 class VoiceRecordButton extends StatefulWidget {
   const VoiceRecordButton({
     super.key,
@@ -46,12 +50,33 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
   StreamSubscription<Amplitude>? _ampSub;
   Timer? _tickTimer;
 
+  bool _starting = false;
   bool _recording = false;
+  bool _tapMode = false;
   bool _cancelling = false;
   double _dragDx = 0;
   DateTime? _startedAt;
   String? _activePath;
   final List<double> _samples = [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_cleanupOrphanTempFiles());
+  }
+
+  Future<void> _cleanupOrphanTempFiles() async {
+    try {
+      final tmp = await getTemporaryDirectory();
+      await for (final entity in tmp.list()) {
+        if (entity is File && p.basename(entity.path).startsWith('cupid_vn_')) {
+          await entity.delete();
+        }
+      }
+    } catch (_) {
+      // Best-effort temp cleanup.
+    }
+  }
 
   @override
   void dispose() {
@@ -61,13 +86,32 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
     super.dispose();
   }
 
-  Future<void> _start() async {
+  Future<bool> _ensureMicPermission() async {
+    final alreadyAllowed = await _recorder.hasPermission(request: false);
+    if (alreadyAllowed) return true;
+    final granted = await _recorder.hasPermission(request: true);
+    if (!granted) {
+      widget.onError('Please allow microphone access in Settings to send voice notes.');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _start({required bool tapMode}) async {
+    if (_recording || _starting) return;
+    _starting = true;
     try {
-      final allowed = await _recorder.hasPermission();
-      if (!allowed) {
-        widget.onError('Microphone permission is required to record voice notes.');
+      final wasAlreadyGranted = await _recorder.hasPermission(request: false);
+      final allowed = wasAlreadyGranted || await _ensureMicPermission();
+      if (!allowed) return;
+
+      // If the OS dialog just popped up during a hold gesture, avoid starting a
+      // broken zero-length recording — prompt cleanly instead.
+      if (!wasAlreadyGranted && !tapMode) {
+        widget.onError('Microphone is ready — tap or hold the mic to record.');
         return;
       }
+
       final tmp = await getTemporaryDirectory();
       final outPath = p.join(
         tmp.path,
@@ -84,6 +128,7 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
           encoder: AudioEncoder.aacLc,
           bitRate: 64000,
           sampleRate: 44100,
+          numChannels: 1,
         ),
         path: outPath,
       );
@@ -91,7 +136,6 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
       _ampSub = _recorder
           .onAmplitudeChanged(const Duration(milliseconds: 120))
           .listen((amp) {
-        // Normalize dBFS (-60..0) into 0.15..1.0 bar height.
         final normalized = ((amp.current + 60) / 60).clamp(0.15, 1.0);
         if (_samples.length < 40) {
           _samples.add(normalized);
@@ -102,15 +146,24 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
         if (mounted) setState(() {});
       });
 
+      if (!mounted) {
+        await _recorder.stop();
+        return;
+      }
       widget.onRecordingStateChanged(true);
-      if (mounted) setState(() => _recording = true);
+      setState(() {
+        _recording = true;
+        _tapMode = tapMode;
+      });
     } catch (_) {
-      widget.onError('Could not start voice recording.');
+      widget.onError('Microphone is unavailable right now. Please try again.');
+    } finally {
+      _starting = false;
     }
   }
 
   void _updateDrag(LongPressMoveUpdateDetails details) {
-    if (!_recording) return;
+    if (!_recording || _tapMode) return;
     final dx = details.localOffsetFromOrigin.dx;
     setState(() {
       _dragDx = dx;
@@ -126,11 +179,17 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
 
     final started = _startedAt ?? DateTime.now();
     final elapsedMs = DateTime.now().difference(started).inMilliseconds;
-    final path = await _recorder.stop() ?? _activePath;
+    String? path;
+    try {
+      path = await _recorder.stop() ?? _activePath;
+    } catch (_) {
+      path = _activePath;
+    }
 
     if (mounted) {
       setState(() {
         _recording = false;
+        _tapMode = false;
         _cancelling = false;
         _dragDx = 0;
       });
@@ -139,15 +198,19 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
     if (path == null) return;
     final file = File(path);
 
-    if (cancelled || elapsedMs < 400) {
+    if (cancelled || elapsedMs < 350) {
       if (await file.exists()) await file.delete();
-      if (!cancelled && elapsedMs < 400) {
-        widget.onError('Hold longer to record a voice note.');
+      if (!cancelled && elapsedMs < 350) {
+        widget.onError('Record a bit longer to send a voice note.');
       }
       return;
     }
 
     try {
+      if (!await file.exists() || await file.length() == 0) {
+        widget.onError('Nothing was recorded. Please check microphone permissions.');
+        return;
+      }
       final bytes = await file.readAsBytes();
       await file.delete();
       final waveform = _resample(_samples, 24);
@@ -160,7 +223,7 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
         ),
       );
     } catch (_) {
-      widget.onError('Failed to prepare voice note.');
+      widget.onError('Could not save that voice note. Please try again.');
     }
   }
 
@@ -183,6 +246,43 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (_recording && _tapMode) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Cancel recording',
+            icon: Icon(Icons.delete_outline, color: scheme.error),
+            onPressed: () => _stop(cancelled: true),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.fiber_manual_record, size: 10, color: scheme.error),
+                const SizedBox(width: 4),
+                Text(
+                  _elapsedLabel(),
+                  style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton.filled(
+            tooltip: 'Send voice note',
+            icon: const Icon(Icons.send_rounded),
+            onPressed: () => _stop(cancelled: false),
+          ),
+        ],
+      );
+    }
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -195,7 +295,7 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
               borderRadius: BorderRadius.circular(18),
             ),
             child: Text(
-              _cancelling ? 'Release to cancel' : '${_elapsedLabel()}  ← Slide to cancel',
+              _cancelling ? 'Release to cancel' : '${_elapsedLabel()}  ← Cancel',
               style: TextStyle(
                 fontSize: 12,
                 color: _cancelling ? scheme.onErrorContainer : scheme.onPrimaryContainer,
@@ -203,19 +303,24 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
             ),
           ),
         Semantics(
-          label: _recording ? 'Recording voice note' : 'Hold to record voice note',
+          label: _recording ? 'Recording voice note' : 'Record voice note',
           button: true,
           child: GestureDetector(
-            onLongPressStart: (_) => _start(),
+            onTap: () => _start(tapMode: true),
+            onLongPressStart: (_) => _start(tapMode: false),
             onLongPressMoveUpdate: _updateDrag,
-            onLongPressEnd: (_) => _stop(cancelled: _cancelling || _dragDx <= _cancelThresholdPx),
+            onLongPressEnd: (_) {
+              if (!_tapMode) {
+                _stop(cancelled: _cancelling || _dragDx <= _cancelThresholdPx);
+              }
+            },
             child: CircleAvatar(
               radius: 20,
-              backgroundColor: _recording
-                  ? (_cancelling ? scheme.error : scheme.primary)
-                  : scheme.primary,
+              backgroundColor: _cancelling ? scheme.error : scheme.primary,
               child: Icon(
-                _recording ? (_cancelling ? Icons.delete_outline : Icons.mic) : Icons.mic_none_rounded,
+                _recording
+                    ? (_cancelling ? Icons.delete_outline : Icons.mic)
+                    : Icons.mic_none_rounded,
                 color: scheme.onPrimary,
                 size: 20,
               ),

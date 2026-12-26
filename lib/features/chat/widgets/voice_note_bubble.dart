@@ -198,7 +198,7 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
           padding: const EdgeInsets.only(left: 12),
           child: Text(
             widget.isUploading
-                ? 'Encrypting & uploading voice note...'
+                ? 'Sending voice note...'
                 : _error ??
                     '${_playing || _position.inMilliseconds > 0 ? _fmt(_position) : _fmt(_duration)} • Voice note',
             style: TextStyle(

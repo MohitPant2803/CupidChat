@@ -94,6 +94,7 @@ class ChatRepository extends ChangeNotifier {
   Future<void> setConversationVisible(bool visible) async {
     _conversationVisible = visible;
     if (visible) {
+      await _push.clearMessageAlerts();
       await _markUnreadPeerMessagesRead();
     }
   }
@@ -134,6 +135,7 @@ class ChatRepository extends ChangeNotifier {
 
     // Load local preferences and cache immediately so offline opens stay instant.
     await _prefs.load();
+    await _push.initialize();
     _localE2eePubB64 = await _e2ee.getPublicKeyBase64();
     _messages = await _cache.getMessages(session.privateSpaceId);
     _reactionsByMessageId = await _cache.getReactions(session.privateSpaceId);
@@ -143,7 +145,7 @@ class ChatRepository extends ChangeNotifier {
     if (!AppConfig.isBackendConfigured) {
       _isLoading = false;
       _isConnected = false;
-      _lastError = 'Backend not configured. Messages remain cached locally.';
+      _lastError = 'App setup is incomplete. Showing saved messages.';
       _notify();
       return;
     }
@@ -159,7 +161,7 @@ class ChatRepository extends ChangeNotifier {
       await flushOfflineQueue();
     } catch (_) {
       _isConnected = false;
-      _lastError = 'Offline or unable to sync right now. Cached messages are shown.';
+      _lastError = 'Offline. Showing saved messages.';
     } finally {
       _isLoading = false;
       _notify();
@@ -181,7 +183,7 @@ class ChatRepository extends ChangeNotifier {
       await flushOfflineQueue();
     } catch (_) {
       _isConnected = false;
-      _lastError = 'Unable to reach server. Retrying when online.';
+      _lastError = 'Offline. Will try again when you reconnect.';
     }
     _notify();
   }
@@ -244,7 +246,7 @@ class ChatRepository extends ChangeNotifier {
         privateSpaceId: spaceId,
         senderDeviceId: senderId,
         type: MessageType.fromWire(typeWire),
-        body: const {'text': 'Unable to decrypt: local key missing'},
+        body: const {'text': 'Could not open this message.'},
         replyTo: row['reply_to'] as String?,
         createdAt: createdAt,
         editedAt: editedAt,
@@ -286,7 +288,7 @@ class ChatRepository extends ChangeNotifier {
         privateSpaceId: spaceId,
         senderDeviceId: senderId,
         type: MessageType.fromWire(typeWire),
-        body: const {'text': 'Message could not be decrypted'},
+        body: const {'text': 'Could not open this message.'},
         replyTo: row['reply_to'] as String?,
         createdAt: createdAt,
         editedAt: editedAt,
@@ -404,6 +406,15 @@ class ChatRepository extends ChangeNotifier {
                 myDeviceId: myDeviceId,
                 markRead: _conversationVisible,
               );
+              if (payload.eventType == PostgresChangeEvent.insert &&
+                  !_conversationVisible &&
+                  _prefs.prefs.pushEnabled) {
+                await _push.showNewMessageAlert(
+                  playSound: _prefs.prefs.soundEnabled,
+                  title: _peer?.deviceLabel ?? 'CupidChat',
+                  body: 'New message',
+                );
+              }
             }
             _messages = await _cache.getMessages(spaceId);
             _notify();
@@ -643,7 +654,7 @@ class ChatRepository extends ChangeNotifier {
       final keyPair = await _e2ee.loadKeyPair();
       final myPub = _localE2eePubB64 ?? await _e2ee.getPublicKeyBase64();
       if (keyPair == null || myPub == null) {
-        await _markFailed(msg, 'Local encryption key missing.');
+        await _markFailed(msg, 'Could not send right now. Please reconnect your phone.');
         return;
       }
 
@@ -874,7 +885,7 @@ class ChatRepository extends ChangeNotifier {
       final keyPair = await _e2ee.loadKeyPair();
       final myPub = _localE2eePubB64 ?? await _e2ee.getPublicKeyBase64();
       if (peer == null || keyPair == null || myPub == null) {
-        await _markFailed(placeholder, 'Partner or encryption key not ready.');
+        await _markFailed(placeholder, 'Waiting for your partner to connect.');
         return;
       }
 
@@ -954,7 +965,7 @@ class ChatRepository extends ChangeNotifier {
       _notify();
       unawaited(_push.notifyPeerNewMessage(bearerToken: token));
     } catch (_) {
-      await _markFailed(placeholder, 'Media upload failed. Check connection or storage quota.');
+      await _markFailed(placeholder, 'Could not send right now. Please try again.');
     }
   }
 
@@ -963,7 +974,7 @@ class ChatRepository extends ChangeNotifier {
     final mediaId = message.body['mediaId'] as String?;
     final rawKey = message.body['mediaKey'];
     if (mediaId == null || rawKey is! Map) {
-      throw StateError('Media metadata unavailable.');
+      throw StateError('Could not open this item.');
     }
     final key = EncryptedMediaKey.fromJson(Map<String, dynamic>.from(rawKey));
     final ext = (message.body['ext'] as String?) ?? 'bin';

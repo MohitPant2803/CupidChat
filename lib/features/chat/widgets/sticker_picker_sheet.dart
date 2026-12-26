@@ -70,7 +70,7 @@ class _StickerPickerSheetState extends State<StickerPickerSheet> {
         _status = 'Added sticker to "${pack.name}".';
       });
     } catch (_) {
-      if (mounted) setState(() => _status = 'Could not create sticker from photo (use PNG/WebP ≤ 2 MB).');
+      if (mounted) setState(() => _status = 'Could not add that photo as a sticker.');
     }
   }
 
@@ -113,10 +113,10 @@ class _StickerPickerSheetState extends State<StickerPickerSheet> {
         _selectedTab = pack.id;
         _status = added > 0
             ? 'Imported $added sticker(s) into "${pack.name}".'
-            : 'No compatible PNG/WebP stickers found.';
+            : 'No stickers found in the selected files.';
       });
     } catch (_) {
-      if (mounted) setState(() => _status = 'Import failed. Verify PNG/WebP or JSON format.');
+      if (mounted) setState(() => _status = 'Could not import those stickers. Please try again.');
     }
   }
 
@@ -152,7 +152,7 @@ class _StickerPickerSheetState extends State<StickerPickerSheet> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Remove "${pack.name}"?'),
-        content: const Text('Deletes this local sticker pack and its cached stickers.'),
+        content: const Text('Removes this sticker pack from your phone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Remove')),
@@ -197,7 +197,7 @@ class _StickerPickerSheetState extends State<StickerPickerSheet> {
                   onPressed: _createFromPhoto,
                 ),
                 IconButton(
-                  tooltip: 'Import PNG/WebP or JSON pack',
+                  tooltip: 'Import stickers',
                   icon: const Icon(Icons.file_upload_outlined),
                   onPressed: _importFilesOrManifest,
                 ),
@@ -245,9 +245,8 @@ class _StickerPickerSheetState extends State<StickerPickerSheet> {
                           padding: const EdgeInsets.all(24),
                           child: Text(
                             widget.store.packs.isEmpty
-                                ? 'No stickers yet. CupidChat includes zero built-in stickers — '
-                                    'add your own from a photo or import transparent PNG/WebP packs.'
-                                : 'Nothing in this section yet.',
+                                ? 'No stickers yet. Make one from a photo or import your own.'
+                                : 'Nothing here yet.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
                           ),

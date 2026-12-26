@@ -28,7 +28,7 @@ class _RecoveryCodeCardState extends State<RecoveryCodeCard> {
     if (!mounted) return;
     setState(() => _copied = true);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Recovery code copied. Store it somewhere private.')),
+      const SnackBar(content: Text('Recovery code copied. Keep it somewhere safe.')),
     );
   }
 
@@ -80,9 +80,8 @@ class _RecoveryCodeCardState extends State<RecoveryCodeCard> {
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            'This code is shown only once and is never stored in plain text on the server. '
-            'If you lose this phone, you will need this code to restore access and revoke the old device. '
-            'Locally cached data on an old device may not be recoverable.',
+            'Save this code somewhere safe — it’s shown only once. '
+            'You’ll need it if you switch phones or lose this one.',
             style: text.bodySmall?.copyWith(color: scheme.onSecondaryContainer),
           ),
         ),

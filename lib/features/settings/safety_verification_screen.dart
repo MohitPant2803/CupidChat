@@ -44,7 +44,7 @@ class _SafetyVerificationScreenState extends State<SafetyVerificationScreen> {
     final text = Theme.of(context).textTheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Encryption & safety code')),
+      appBar: AppBar(title: const Text('Privacy code')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -58,8 +58,8 @@ class _SafetyVerificationScreenState extends State<SafetyVerificationScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'If both phones show the exact same code, your X25519 public keys match '
-              'and messages are encrypted directly between your two devices.',
+              'If both phones show the exact same code, your chat is private '
+              'between just the two of you.',
               textAlign: TextAlign.center,
               style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
@@ -85,18 +85,14 @@ class _SafetyVerificationScreenState extends State<SafetyVerificationScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.smartphone_rounded),
-              title: const Text('This device Keystore level'),
-              subtitle: Text(widget.deviceSecurityLevel ?? 'unknown'),
-            ),
             if (widget.peer != null)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.favorite_outline_rounded),
-                title: Text('Partner device: ${widget.peer!.deviceLabel}'),
-                subtitle: Text('Slot: ${widget.peer!.participantSlot} • ${widget.peer!.deviceStatus}'),
+                title: Text('Connected with ${widget.peer!.deviceLabel}'),
+                subtitle: Text(
+                  widget.peer!.isActive ? 'Connected' : 'Disconnected',
+                ),
               ),
             const SizedBox(height: 12),
             Container(
@@ -106,10 +102,8 @@ class _SafetyVerificationScreenState extends State<SafetyVerificationScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                'Encryption protocol: X25519 + HKDF-SHA256 (per-message random salt) '
-                '+ AES-256-GCM with AAD binding. Note: Full Signal Double Ratchet '
-                'post-compromise security is not yet implemented, and no messenger '
-                'can prevent screenshots or photos of the screen.',
+                'Messages and media are end-to-end encrypted between your two phones. '
+                'Please note that no app can stop screenshots or photos taken of a screen.',
                 style: text.bodySmall?.copyWith(color: scheme.onSecondaryContainer),
               ),
             ),

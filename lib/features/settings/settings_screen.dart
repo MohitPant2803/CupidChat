@@ -44,11 +44,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final updated = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Device display name'),
+        title: const Text('Your name'),
         content: TextField(
           controller: controller,
           maxLength: 64,
-          decoration: const InputDecoration(hintText: 'e.g. Mohit’s phone'),
+          decoration: const InputDecoration(hintText: 'e.g. Mohit'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
@@ -72,14 +72,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Local media cache cleared. Saved gallery photos and server copies are untouched.',
+            'Downloaded copies cleared. Photos saved to your gallery are safe.',
           ),
         ),
       );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not clear media cache.')),
+        const SnackBar(content: Text('Could not clear downloaded media.')),
       );
     } finally {
       if (mounted) setState(() => _clearingCache = false);
@@ -91,18 +91,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final addonItems = AddonRegistry.instance.settingsItems;
     final scheme = Theme.of(context).colorScheme;
     final retentionLabel = AppConfig.mediaExpiryHours == 0
-        ? 'Permanent (no auto-expiry)'
+        ? 'Kept until you delete it'
         : '${AppConfig.mediaExpiryHours} hours';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings & privacy')),
+      appBar: AppBar(title: const Text('Settings')),
       body: SafeArea(
         child: ListView(
           children: [
             _sectionHeader(context, 'Profile & connection'),
             ListTile(
               leading: const Icon(Icons.badge_outlined),
-              title: const Text('Device display name'),
+              title: const Text('Your name'),
               subtitle: Text(_prefs.displayLabel),
               onTap: _editDisplayLabel,
             ),
@@ -114,16 +114,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: Text(widget.repo.isConnected ? 'Connected' : 'Offline'),
               subtitle: Text(
                 widget.repo.peer != null
-                    ? 'Partner slot active (${widget.repo.peer!.deviceLabel})'
-                    : 'Waiting for partner device',
+                    ? 'Connected with ${widget.repo.peer!.deviceLabel}'
+                    : 'Waiting for your partner',
               ),
             ),
             const Divider(),
             _sectionHeader(context, 'Notifications'),
             SwitchListTile(
               secondary: const Icon(Icons.notifications_outlined),
-              title: const Text('Push notifications'),
-              subtitle: const Text('Privacy-safe alerts ("New message" only, no preview text).'),
+              title: const Text('Message alerts'),
+              subtitle: const Text('Hides message text on your lock screen.'),
               value: _prefs.pushEnabled,
               onChanged: (v) => _update(_prefs.copyWith(pushEnabled: v)),
             ),
@@ -140,14 +140,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.done_all_rounded),
               title: const Text('Read receipts'),
-              subtitle: const Text('Send read confirmations when you open the chat.'),
+              subtitle: const Text('Show when you’ve read messages.'),
               value: _prefs.sendReadReceipts,
               onChanged: (v) => _update(_prefs.copyWith(sendReadReceipts: v)),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.visibility_outlined),
               title: const Text('Online & last-seen status'),
-              subtitle: const Text('Share your online presence with your partner.'),
+              subtitle: const Text('Let your partner see when you’re online.'),
               value: _prefs.showOnlineStatus,
               onChanged: (v) => _update(_prefs.copyWith(showOnlineStatus: v)),
             ),
@@ -156,19 +156,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               secondary: const Icon(Icons.downloading_outlined),
               title: const Text('Auto-download media'),
-              subtitle: const Text('Photos/videos are only cached privately, never auto-saved to gallery.'),
+              subtitle: const Text('Saves to gallery only when you tap Save.'),
               value: _prefs.autoDownloadMedia,
               onChanged: (v) => _update(_prefs.copyWith(autoDownloadMedia: v)),
             ),
             ListTile(
               leading: const Icon(Icons.history_toggle_off_rounded),
-              title: const Text('Photo & video retention'),
+              title: const Text('Saved media'),
               subtitle: Text(retentionLabel),
             ),
             ListTile(
               leading: const Icon(Icons.cleaning_services_outlined),
-              title: const Text('Clear local media cache'),
-              subtitle: const Text('Frees phone storage without deleting saved gallery items.'),
+              title: const Text('Clear downloaded media'),
+              subtitle: const Text('Frees phone space without touching your gallery.'),
               trailing: _clearingCache
                   ? const SizedBox(
                       height: 18,
@@ -182,8 +182,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _sectionHeader(context, 'Security'),
             ListTile(
               leading: const Icon(Icons.verified_user_outlined),
-              title: const Text('Encryption & safety code'),
-              subtitle: const Text('Compare X25519 fingerprints with your partner.'),
+              title: const Text('Privacy code'),
+              subtitle: const Text('Check that both phones match.'),
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -198,8 +198,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.manage_accounts_outlined),
-              title: const Text('Device & recovery management'),
-              subtitle: const Text('Regenerate recovery code, approve joint recovery, or disconnect.'),
+              title: const Text('Phones & recovery'),
+              subtitle: const Text('New recovery code, reconnect partner, or disconnect.'),
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(

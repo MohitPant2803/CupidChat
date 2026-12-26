@@ -59,7 +59,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'Unable to load or decrypt this media item.';
+        _error = 'Could not open this item right now.';
         _loading = false;
       });
     }
